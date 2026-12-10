@@ -209,5 +209,96 @@ export function parseContentRange(res) {
   return m ? { start: +m[1], end: +m[2], total: +m[3] } : null;
 }
 
+// ---------- P2 原子 RPC ----------
+// 呼叫伺服器端原子 RPC（delete_order / complete_pallet / rollback_pallet）。
+// RPC 在資料庫交易內執行，失敗會整筆回滾，不留半完成狀態。
+// 成功回傳 data；失敗拋出白話錯誤（不貼原始英文錯誤給使用者）。
+export async function callRpc(fnName, args = {}) {
+  const { data, error } = await supabase.rpc(fnName, args);
+  if (error) {
+    const raw = String(error.message || "");
+    let msg = raw;
+    if (/forbidden/i.test(raw)) msg = "權限不足：您的角色無法執行這個操作";
+    else if (/not authenticated/i.test(raw)) msg = "登入已逾期，請重新登入";
+    else if (/not found/i.test(raw)) msg = "找不到這筆資料，可能已被刪除";
+    else if (/not in picking state/i.test(raw)) msg = "棧板目前不是撿貨中，無法結案";
+    else if (/not yours/i.test(raw)) msg = "這不是您負責的棧板";
+    else if (/unfinished items/i.test(raw)) msg = "還有品項沒撿完，無法結案";
+    else if (/cannot be rolled back/i.test(raw)) msg = "這個棧板目前無法退回";
+    else msg = `操作失敗：${raw}`;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+// ---------- P2 離線佇列（P0-10） ----------
+// PDA 撿貨寫入因斷網 / 5xx 失敗時，把操作排進 localStorage 佇列，
+// 等網路恢復再依序補送。佇列只存「要送什麼」，不存密碼或 token。
+// 冪等設計：
+//  - pick 用絕對值（newQty / status）重送，重送同一筆結果相同，不會多 +1。
+//  - complete 用 RPC；若前一次其實已成功、只是回應遺失，重送會因
+//    棧板已是「已完成」而報錯，補送時會先查棧板狀態，確認已完成就視為已送。
+export const OFFLINE_QUEUE_KEY = "wms_offline_queue_v1";
+export function offlineQueueLoad() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+export function offlineQueueSave(list) {
+  try { localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(list)); } catch {}
+}
+export function offlineQueueCount() { return offlineQueueLoad().length; }
+export function offlineQueueEnqueue(op) {
+  const list = offlineQueueLoad();
+  const entry = {
+    key: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: new Date().toISOString(),
+    tries: 0,
+    ...op,
+  };
+  list.push(entry);
+  offlineQueueSave(list);
+  return entry;
+}
+export function offlineQueueRemove(key) {
+  offlineQueueSave(offlineQueueLoad().filter((o) => o.key !== key));
+}
+// 判斷錯誤是否為網路問題（斷網 / 伺服器連不上 / 5xx），不是權限或資料錯誤。
+// 5xx 也排隊：伺服器端可能沒收到、或收到但回應遺失，補送時靠絕對值冪等重送。
+export function isOfflineError(err) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  const m = String((err && err.message) || err || "");
+  return /無法連線|Failed to fetch|NetworkError|Load failed|Network request failed|timeout|timed out|HTTP 5\d\d/i.test(m);
+}
+// 依序補送佇列。sendOne(op) 由呼叫端提供，成功不拋錯、失敗拋錯。
+// 遇到第一筆失敗就停手（保留順序），回傳 { flushed, remaining, error }。
+export async function flushOfflineQueue(sendOne, onProgress) {
+  const list = offlineQueueLoad();
+  let flushed = 0;
+  let dropped = 0;
+  for (const op of list) {
+    try {
+      await sendOne(op);
+    } catch (err) {
+      // 永久失效的操作（例如棧板已被別人結案）直接移除並繼續，不卡住整條佇列。
+      if (err && err.dropOp) {
+        offlineQueueRemove(op.key);
+        dropped++;
+        if (onProgress) onProgress(flushed, list.length);
+        continue;
+      }
+      op.tries = (op.tries || 0) + 1;
+      offlineQueueSave(list);
+      return { flushed, dropped, remaining: offlineQueueLoad().length, error: err };
+    }
+    offlineQueueRemove(op.key);
+    flushed++;
+    if (onProgress) onProgress(flushed, list.length);
+  }
+  return { flushed, dropped, remaining: 0, error: null };
+}
+
 // 供非 module 的舊式程式取用（各頁主要邏輯請優先用 import）。
-window.WMSAuth = { supabase, getSession, getProfile, requireAuth, requireRole, signOut, wmsFetch, wmsApi, wmsApiJson, showBanner, plainErrorMessage, formatLocalDate, addDaysLocal, formatTaipeiDateTime, formatTaipeiTime, parseContentRange, TAIPEI_TZ };
+window.WMSAuth = { supabase, getSession, getProfile, requireAuth, requireRole, signOut, wmsFetch, wmsApi, wmsApiJson, showBanner, plainErrorMessage, formatLocalDate, addDaysLocal, formatTaipeiDateTime, formatTaipeiTime, parseContentRange, TAIPEI_TZ, callRpc, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, offlineQueueRemove, isOfflineError, flushOfflineQueue, OFFLINE_QUEUE_KEY };

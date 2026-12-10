@@ -106,7 +106,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, wmsApi, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatTaipeiTime } from "./auth-guard.js";
+        import { wmsFetch, wmsApi, callRpc, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatTaipeiTime } from "./auth-guard.js";
 
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
@@ -344,10 +344,10 @@
             } catch(e) { container.innerHTML = `<div class="text-red-400">無法讀取明細</div>`; }
         }
 
-  // ❌ 修正版：刪除整筆訂單（包含刪除頂層 orders 表主紀錄）
-        // P0-7 (2026-12-10): 刪除整筆訂單。每一刪都檢查回應，任一步失敗即停手、
-        // 不顯示成功，並回報做到哪一步；僅限 admin。
-        // 注意：多步刪除仍非原子交易，仍待修為伺服器端 RPC / 交易（見未修事項）。
+  // ❌ 刪除整筆訂單（P2 原子 RPC，2026-12-10）
+        // 一次 RPC 呼叫，在資料庫交易內刪 orders，棧板與品項靠外鍵
+        // ON DELETE CASCADE 連帶刪除；失敗整筆回滾，不留半完成狀態。
+        // 伺服器端再檢查一次必須是 admin，前端檢查只是先擋下誤按。
         async function deleteEntireOrderGroup(vendor, date, palletIds) {
             if (String(CURRENT_USER_ROLE || "").trim().toLowerCase() !== "admin") {
                 alert("🚨 權限不足：只有系統管理員可以刪除整筆訂單！");
@@ -355,96 +355,30 @@
             }
             if(!confirm(`🚨 永久刪除訂單核心警告！\n\n確定要永久刪除客戶 [ ${vendor} ] 的整筆訂單嗎？\n這將一併永久刪除頂層波次單據(orders)、底下 ${palletIds.length} 個棧板以及所有關聯物料，資料將完全抹除！`)) return;
 
-            const failedSteps = [];
-            let targetOrderId = null;
             try {
-                for(let pid of palletIds) {
-                    if(!targetOrderId) {
-                        const checkOrderRes = await wmsFetch(`/pallet_orders?id=eq.${pid}&select=order_id`);
-                        if (!checkOrderRes.ok) { failedSteps.push(`查詢棧板 ${pid} 的 orders ID（HTTP ${checkOrderRes.status}）`); break; }
-                        const checkData = await checkOrderRes.json();
-                        if(checkData && checkData.length > 0) targetOrderId = checkData[0].order_id;
-                    }
-                    const delItemsRes = await wmsFetch(`/pallet_items?order_pallet_id=eq.${pid}`, {
-                        method: "DELETE",
-                        headers: { }
-                    });
-                    if (!delItemsRes.ok) { failedSteps.push(`刪除棧板 ${pid} 的物料（HTTP ${delItemsRes.status}）`); break; }
-                    const delPalletRes = await wmsFetch(`/pallet_orders?id=eq.${pid}`, {
-                        method: "DELETE",
-                        headers: { }
-                    });
-                    if (!delPalletRes.ok) { failedSteps.push(`刪除棧板 ${pid}（HTTP ${delPalletRes.status}）`); break; }
-                }
-                if (failedSteps.length === 0 && targetOrderId) {
-                    const deleteMainOrderRes = await wmsFetch(`/orders?id=eq.${targetOrderId}`, {
-                        method: "DELETE",
-                        headers: { "Prefer": "return=minimal" }
-                    });
-                    if(!deleteMainOrderRes.ok) failedSteps.push(`刪除 orders 總檔 ${targetOrderId}（HTTP ${deleteMainOrderRes.status}）`);
-                }
-                if (failedSteps.length > 0) {
-                    alert(`❌ 刪除未完成，請勿重複操作並聯絡管理員檢查資料！\n失敗步驟：\n- ${failedSteps.join("\n- ")}`);
-                    fetchOrdersByGroup();
-                    return;
-                }
+                if (!palletIds || palletIds.length === 0) throw new Error("找不到要刪除的棧板");
+                // 只查 order_id（唯讀），真正刪除交給 RPC 一次完成。
+                const checkOrderRes = await wmsFetch(`/pallet_orders?id=eq.${palletIds[0]}&select=order_id`);
+                if (!checkOrderRes.ok) throw new Error(`查詢訂單失敗（HTTP ${checkOrderRes.status}）`);
+                const checkData = await checkOrderRes.json();
+                if (!checkData || checkData.length === 0 || !checkData[0].order_id) throw new Error("找不到這筆訂單");
+                await callRpc("delete_order", { p_order_id: checkData[0].order_id });
                 alert(`🗑️ 該訂單總檔(orders)及其附屬的 ${palletIds.length} 個棧板、關聯物料已完全永久刪除！`);
                 fetchOrdersByGroup();
             } catch (err) {
-                alert(`❌ 刪除未完成：${err.message}\n已失敗的步驟請聯絡管理員檢查，不要重複刪除。`);
+                alert(`❌ 刪除失敗：${err.message}\n資料沒有被改動，請勿重複刪除，必要時聯絡管理員檢查。`);
                 fetchOrdersByGroup();
             }
         }
 
+        // ↩️ 棧板退回（P2 原子 RPC，2026-12-10）
+        // 一次 RPC 呼叫，在交易內把棧板改回待撿貨、品項歸零、效期還原、
+        // 再重算訂單進度；失敗整筆回滾。
         async function rollbackPallet(palletId, palletNo, orderId) {
             if(!confirm(`⚠️ 確定要將棧板 [ ${palletNo} ] 退回待撿貨狀態嗎？`)) return;
 
             try {
-                const orderRes = await wmsFetch(`/pallet_orders?id=eq.${palletId}`, {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ status: "待撿貨", start_time: null, end_time: null, picker_id: null })
-                });
-                if(!orderRes.ok) throw new Error("主檔更新失敗");
-
-                const itemsRes = await wmsApi(`/pallet_items?order_pallet_id=eq.${palletId}`, { silent: true });
-                const currentItems = await itemsRes.json();
-
-                // P1-6: 退回時每筆品項 PATCH 都檢查，失敗即停手並回報，不要假裝成功。
-                const failedItems = [];
-                for(let item of currentItems) {
-                    const r = await wmsFetch(`/pallet_items?id=eq.${item.id}`, {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ status: "待撿貨", qty_picked_pcs: 0, exp_date: item.ori_date })
-                    });
-                    if (!r.ok) failedItems.push(`品項 ${item.id}（HTTP ${r.status}）`);
-                }
-                if (failedItems.length) throw new Error(`退回品項失敗：${failedItems.join("、")}`);
-
-                if(orderId) {
-                    try {
-                        const checkRes = await wmsFetch(`/orders?id=eq.${orderId}&select=pallets_picked`);
-                        
-                        if(checkRes.ok) {
-                            const orderRecord = await checkRes.json();
-                            if(orderRecord && orderRecord.length > 0) {
-                                const currentPicked = parseInt(orderRecord[0].pallets_picked) || 0;
-                                const updatedPicked = Math.max(0, currentPicked - 1);
-                                
-                                const updRes = await wmsFetch(`/orders?id=eq.${orderId}`, {
-                                    method: "PATCH",
-                                    headers: { "Content-Type": "application/json" },
-                                    body: JSON.stringify({ pallets_picked: updatedPicked })
-                                });
-                                if (!updRes.ok) console.error(`退回後更新訂單進度失敗（HTTP ${updRes.status}），請聯絡管理員核對 pallets_picked`);
-                            }
-                        }
-                    } catch(orderErr) {
-                        console.error("同步更新訂單完工進度時發生非預期錯誤:", orderErr);
-                    }
-                }
-
+                await callRpc("rollback_pallet", { p_pallet_id: palletId });
                 alert(`🎉 棧板 [ ${palletNo} ] 已成功退回未撿貨狀態，波次單據完工進度已同步更新！`);
                 fetchOrdersByGroup();
             } catch (err) { alert(`退回失敗：${err.message}`); }

@@ -176,6 +176,12 @@
             <div class="bg-blue-50 border border-blue-200 rounded-xl p-2.5 space-y-2 shadow-xs">
                 <div id="scan-feedback-bar" class="hidden text-center text-xs font-bold p-2 rounded-lg shadow-sm transition-all"></div>
 
+                <!-- P2 離線佇列（P0-10）：有待補送的操作時才顯示；離線時絕不假裝已寫入 -->
+                <div id="offline-queue-bar" class="hidden text-center text-xs font-bold p-2 rounded-lg shadow-sm bg-amber-500 text-white flex items-center justify-between gap-2">
+                    <span id="offline-queue-text">📶 離線佇列：0 筆待補送</span>
+                    <button onclick="flushQueueManually()" class="bg-white text-amber-700 rounded-lg px-2 py-1 font-bold shrink-0">立即補送</button>
+                </div>
+
                 <div class="flex items-center gap-2">
                     <div class="text-blue-600 animate-pulse shrink-0 pl-1">
                         <i class="fa-solid fa-expand text-base"></i>
@@ -210,7 +216,7 @@
     </main>
 
     <script type="module">
-        import { wmsFetch, wmsApi, wmsApiJson, requireAuth, signOut, formatLocalDate, addDaysLocal } from "./auth-guard.js";
+        import { wmsFetch, wmsApi, wmsApiJson, callRpc, requireAuth, signOut, formatLocalDate, addDaysLocal, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, isOfflineError, flushOfflineQueue } from "./auth-guard.js";
         let currentPickerTableId = null;
         const currentUser = JSON.parse(sessionStorage.getItem("currentUser") || "{}"); // P0-12: 與登入同一儲存位置（sessionStorage），不再讀 localStorage
 
@@ -685,6 +691,103 @@
             setTimeout(() => { bar.classList.add("hidden"); }, 3000);
         }
 
+        // ---------- P2 離線佇列（P0-10） ----------
+        // 撿貨寫入因斷網失敗時排隊，等網路恢復再依序補送；離線時絕不假裝已寫入。
+        // 冪等：pick 用絕對值重送，重送結果相同；complete 若前一次已成功、只是
+        // 回應遺失，重送時先查棧板狀態，確認已完成就視為已送。
+        function updateOfflineQueueBadge() {
+            const bar = document.getElementById("offline-queue-bar");
+            const txt = document.getElementById("offline-queue-text");
+            if (!bar || !txt) return;
+            const n = offlineQueueCount();
+            if (n > 0) { txt.innerText = `📶 離線佇列：${n} 筆待補送，網路恢復會自動補送`; bar.classList.remove("hidden"); }
+            else bar.classList.add("hidden");
+        }
+        // 更新某品項列的數量顯示：已確認數量 + 待補送筆數，兩者明確區分。
+        function refreshItemRow(index) {
+            const item = currentPalletItems[index];
+            if (!item) return;
+            const targetPcs = parseInt(item.qty_target_pcs) || 0;
+            const pending = item._pending || 0;
+            const countText = document.getElementById(`picked-pcs-${index}`);
+            if (countText) {
+                countText.innerText = pending > 0 ? `${item.qty_picked_pcs} (+${pending} 待補送)` : `${item.qty_picked_pcs}`;
+                countText.className = pending > 0 ? "text-amber-600 font-black" : (item.qty_picked_pcs >= targetPcs && targetPcs > 0 ? "text-green-700 font-black" : "text-blue-600 font-black text-base");
+            }
+            const badge = document.getElementById(`item-status-badge-${index}`);
+            if (badge) {
+                if (pending > 0) { badge.innerText = "待補送"; badge.className = "text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-amber-100 text-amber-700"; }
+                else badge.innerText = item.status || "待撿貨";
+            }
+        }
+        // 補送一筆佇列操作。永久失效的操作拋出帶 dropOp 的錯誤，由 flush 移除並繼續。
+        async function sendQueuedOp(op) {
+            if (op.type === "pick") {
+                const res = await wmsFetch(`/pallet_orders?id=eq.${op.palletId}&select=status,picker_id`);
+                if (!res.ok) throw new Error("補送前讀取棧板失敗");
+                const rows = await res.json();
+                if (!rows || rows.length === 0) { const e = new Error("棧板已不存在，補送取消"); e.dropOp = true; throw e; }
+                const st = rows[0].status;
+                if (st === "已完成") { const e = new Error("棧板已結案，補送取消"); e.dropOp = true; throw e; }
+                if (st === "待撿貨") {
+                    const claim = await wmsFetch(`/pallet_orders?id=eq.${op.palletId}&status=eq.${encodeURIComponent("待撿貨")}`, { method: "PATCH", headers: { "Content-Type": "application/json", "Prefer": "return=representation" }, body: JSON.stringify({ status: "撿貨中", picker_id: currentPickerTableId, start_time: new Date().toISOString() }) });
+                    if (!claim.ok) throw new Error("補送前接手棧板失敗");
+                    const claimed = await claim.json();
+                    if (!Array.isArray(claimed) || claimed.length !== 1) { const e = new Error("棧板已被別人搶走，補送取消"); e.dropOp = true; throw e; }
+                } else if (st === "撿貨中" && String(rows[0].picker_id) !== String(currentPickerTableId)) { const e = new Error("棧板已被別人接手，補送取消"); e.dropOp = true; throw e; }
+                await wmsApi(`/pallet_items?id=eq.${op.itemId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ qty_picked_pcs: op.newQty, status: op.status }) });
+                if (currentPalletId === op.palletId) {
+                    const idx = currentPalletItems.findIndex((it) => it.id === op.itemId);
+                    if (idx >= 0) {
+                        const it = currentPalletItems[idx];
+                        it.qty_picked_pcs = op.newQty; it.status = op.status;
+                        it._pending = Math.max(0, (it._pending || 0) - 1);
+                        refreshItemRow(idx);
+                        if (it.qty_picked_pcs >= (parseInt(it.qty_target_pcs) || 0) && (parseInt(it.qty_target_pcs) || 0) > 0) {
+                            const card = document.getElementById(`picker-row-${idx}`);
+                            if (card) card.className = "bg-white rounded-xl shadow-xs border border-green-500 bg-green-50/20 opacity-50 p-4 space-y-3 relative overflow-hidden transition-all duration-300";
+                            const btn = document.getElementById(`btn-check-${idx}`);
+                            if (btn) { btn.className = "w-full mt-2 bg-green-600 text-white font-bold py-2.5 rounded-xl text-sm shadow-sm flex items-center justify-center gap-1 cursor-not-allowed"; btn.innerHTML = `<i class="fa-solid fa-circle-check"></i> 本品項已全數點收`; btn.onclick = null; }
+                        }
+                    }
+                }
+                return;
+            }
+            if (op.type === "complete") {
+                try {
+                    await callRpc("complete_pallet", { p_pallet_id: op.palletId });
+                } catch (err) {
+                    // 前一次補送其實已成功、只是回應遺失：查一次狀態，已完成就視為已送。
+                    if (/不是撿貨中/.test(err.message)) {
+                        const res = await wmsFetch(`/pallet_orders?id=eq.${op.palletId}&select=status`);
+                        if (res.ok) { const rows = await res.json(); if (rows && rows[0] && rows[0].status === "已完成") return; }
+                    }
+                    throw err;
+                }
+                if (currentPalletId === op.palletId) { setTimeout(() => { alert("🎉 離線期間排隊的結案已補送成功！"); backToOrders(); }, 300); }
+                return;
+            }
+            const e = new Error(`未知的佇列操作：${op.type}`); e.dropOp = true; throw e;
+        }
+        let _flushingQueue = false;
+        async function flushQueueManually() {
+            if (_flushingQueue) return;
+            if (offlineQueueCount() === 0) { showScanFeedback("離線佇列是空的，沒有待補送的資料", "success"); return; }
+            _flushingQueue = true;
+            const hadCompleteOp = offlineQueueLoad().some((o) => o.type === "complete" && o.palletId === currentPalletId);
+            try {
+                const result = await flushOfflineQueue(sendQueuedOp, (done, total) => showScanFeedback(`📶 補送中… ${done}/${total}`, "warn"));
+                updateOfflineQueueBadge();
+                if (result.error) { showScanFeedback(`❌ 補送失敗：${result.error.message}，剩 ${result.remaining} 筆留在佇列`, "error"); }
+                else {
+                    showScanFeedback(`✅ 補送完成：${result.flushed} 筆已寫入`, "success");
+                    // 補送後若整棧已全數點收、且結案還沒排過隊，現在結案。
+                    if (!hadCompleteOp && currentPalletId && currentPalletItems.length > 0 && currentPalletItems.every((it) => it.status === "已完成")) checkAllItemsCompleted();
+                }
+            } finally { _flushingQueue = false; }
+        }
+        window.addEventListener("online", () => { updateOfflineQueueBadge(); flushQueueManually(); });
+
         // 💡 核心點收回存機制
         // P0-8 (2026-12-10): 先寫入成功、再更新畫面。寫入失敗時還原、不改畫面、提示重試。
         async function addPickCount(index) {
@@ -706,28 +809,56 @@
                 return;
             }
             const targetPcs = parseInt(item.qty_target_pcs) || 0;
-            if (item.qty_picked_pcs >= targetPcs) return;
+            // P2 離線佇列：已確認數量 + 待補送數量一起算，避免離線多掃重複排隊。
+            if (item.qty_picked_pcs + (item._pending || 0) >= targetPcs) { showScanFeedback(`[ ${item.item_name} ] 已收滿（含待補送）`, "warn"); return; }
             const pInfo = activePalletObject;
             if (pInfo && pInfo.status !== "撿貨中") {
                 const nowISO = new Date().toISOString();
-                await wmsApi(`/pallet_orders?id=eq.${currentPalletId}`, {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ start_time: nowISO, picker_id: currentPickerTableId, status: "撿貨中" })
-                });
+                try {
+                    await wmsApi(`/pallet_orders?id=eq.${currentPalletId}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ start_time: nowISO, picker_id: currentPickerTableId, status: "撿貨中" })
+                    });
+                } catch (startErr) {
+                    // 開始撿貨寫不進去（例如斷網）：不排隊、不改畫面，直接提示重試。
+                    showScanFeedback(`❌ 開始撿貨失敗：${startErr.message}，請恢復連線後再掃`, "error");
+                    return;
+                }
                 pInfo.status = "撿貨中";
                 pInfo.start_time = nowISO;
                 pInfo.picker_id = currentPickerTableId;
             }
-            const prevQty = item.qty_picked_pcs;
+            const prevQty = item.qty_picked_pcs + (item._pending || 0);
             const prevStatus = item.status;
             const newQty = prevQty + 1;
             const nextItemStatus = newQty === targetPcs ? "已完成" : "撿貨中";
-            await wmsApi(`/pallet_items?id=eq.${item.id}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ qty_picked_pcs: newQty, status: nextItemStatus })
-            });
+            try {
+                await wmsApi(`/pallet_items?id=eq.${item.id}`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ qty_picked_pcs: newQty, status: nextItemStatus })
+                });
+            } catch (patchErr) {
+                if (isOfflineError(patchErr)) {
+                    // P2 離線佇列：寫不進去就排隊，畫面只顯示「待補送」，絕不假裝已寫入。
+                    offlineQueueEnqueue({ type: "pick", palletId: currentPalletId, itemId: item.id, newQty, status: nextItemStatus });
+                    item._pending = (item._pending || 0) + 1;
+                    updateOfflineQueueBadge();
+                    refreshItemRow(index);
+                    playBeep(500, 0.15);
+                    showScanFeedback(`📶 網路中斷，已排隊等補送：[ ${item.item_name} ] 第 ${newQty} 件`, "warn");
+                    return;
+                }
+                showScanFeedback(`❌ 點收失敗：${patchErr.message}，請重試`, "error");
+                return;
+            }
+            // 線上寫入成功，且寫入的絕對數量已包含待補送的筆數：佇列裡同品項的舊 pick 作廢。
+            if (item._pending) {
+                offlineQueueSave(offlineQueueLoad().filter((o) => !(o.type === "pick" && o.itemId === item.id)));
+                item._pending = 0;
+                updateOfflineQueueBadge();
+            }
             item.qty_picked_pcs = newQty;
             item.status = nextItemStatus;
             const card = document.getElementById(`picker-row-${index}`);
@@ -762,31 +893,26 @@
         }
 
         // 💡 檢查結案與主單連動
-        // P0-9 (2026-12-10): 結案改為 async/await，每步檢查回應；任一步失敗不結案、不跳頁，提示重試。
+        // P2 原子 RPC（2026-12-10）：一次 RPC 在交易內結案並重算訂單進度，
+        // 失敗整筆回滾；斷網時排進離線佇列等補送，不假裝已結案。
         async function checkAllItemsCompleted() {
             const isAllDone = currentPalletItems.every(item => item.status === "已完成");
             if (!isAllDone || !currentPalletId) return;
-            const nowISO = new Date().toISOString();
             try {
-                await wmsApi(`/pallet_orders?id=eq.${currentPalletId}`, {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ end_time: nowISO, status: "已完成" })
-                });
-                if (activePalletObject && activePalletObject.order_id) {
-                    const { data: allPalletsOfThisOrder } = await wmsApiJson(`/pallet_orders?order_id=eq.${activePalletObject.order_id}`, { silent: true });
-                    const totalCompletedCount = allPalletsOfThisOrder.filter(p => p.status === "已完成").length;
-                    await wmsApi(`/orders?id=eq.${activePalletObject.order_id}`, {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ pallets_picked: totalCompletedCount })
-                    });
-                }
+                await callRpc("complete_pallet", { p_pallet_id: currentPalletId });
                 setTimeout(() => {
                     alert("🎉 太棒了！本棧板所有品項已全數點收完畢，單據已自動結案！");
                     backToOrders();
                 }, 500);
             } catch (err) {
+                if (isOfflineError(err)) {
+                    if (!offlineQueueLoad().some((o) => o.type === "complete" && o.palletId === currentPalletId)) {
+                        offlineQueueEnqueue({ type: "complete", palletId: currentPalletId });
+                    }
+                    updateOfflineQueueBadge();
+                    showScanFeedback(`📶 網路中斷，結案已排隊等補送`, "warn");
+                    return;
+                }
                 console.error("結案失敗:", err);
                 showScanFeedback(`❌ 結案失敗：${err.message}，請重試（可再掃一筆或按返回重整）`, "error");
                 alert(`❌ 結案失敗：${err.message}\n請稍後再試，畫面仍停留在本棧板，不會誤以為已結案。`);
@@ -950,6 +1076,7 @@
             // =========================================================================
             // 顯示主要訂單畫面並載入
             document.getElementById("page-orders").classList.remove("hidden");
+            updateOfflineQueueBadge();
             loadOrders();
         });
         // 實體 Enter 監聽器 (PDA槍用)
@@ -986,6 +1113,8 @@ window.backToOrders = backToOrders;
 window.toggleCameraScanner = toggleCameraScanner;
 window.updateExpiry = updateExpiry;
 window.addPickCount = addPickCount;
+window.flushQueueManually = flushQueueManually;
+window.updateOfflineQueueBadge = updateOfflineQueueBadge;
 </script>
 </body>
 </html>
