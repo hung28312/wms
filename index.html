@@ -113,21 +113,9 @@
                 return;
             }
 
-            // 離線測試後門
-            if (userPass === "admin123") {
-                const isTestAdmin = (userId === "120404" || userId === "admin" || userId.toLowerCase().includes("admin"));
-                const offlineUser = {
-                    id: 999,
-                    username: userId,
-                    display_name: userId === "1" ? "測試管理員" : "離線人員",
-                    role: isTestAdmin ? "admin" : "user",
-                    active: "在職"
-                };
-                sessionStorage.setItem("currentUser", JSON.stringify(offlineUser));
-                renderMenuByRole(offlineUser);
-                return;
-            }
-
+            // P0-1 (2026-12-10): 離線測試後門已移除。登入一律須經資料庫驗證，
+            // 不再有不查資料庫即可取得管理員身分的分支。
+            // 仍待修：改用 Supabase Auth + 雜湊密碼，此處仍為明文比對（見未修事項）。
             btnSubmit.disabled = true;
             btnSubmit.innerHTML = `<i class="fa-solid fa-spinner animate-spin"></i> 驗證中...`;
 
@@ -167,7 +155,7 @@
                 }
 
             } catch (err) {
-                alert(`連線技術錯誤: ${err.message}\n(離線測試可輸入品號搭配密碼 admin123 快速登入)`);
+                alert(`連線技術錯誤: ${err.message}`);
             } finally {
                 btnSubmit.disabled = false;
                 btnSubmit.innerHTML = "登入系統";

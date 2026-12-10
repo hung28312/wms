@@ -112,7 +112,7 @@
                 </div>
                 <div>
                     <h3 id="modal-title" class="text-sm font-black tracking-wider text-white">人員配置變更</h3>
-                    <p class="text-[10px] text-slate-400">所有安全憑證密碼均採明文/直連格式儲存</p>
+                    <p class="text-[10px] text-slate-400">密碼仍以明文儲存於資料庫（P0-2 未完成：待改雜湊儲存），本頁僅管理員可見</p>
                 </div>
             </div>
 
@@ -129,7 +129,7 @@
                 </div>
                 <div>
                     <label class="block font-bold text-slate-400 mb-1">安全系統密碼 (Password)</label>
-                    <input type="text" id="input-password" placeholder="建議設定至少 4 位數純數字或英數" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500 transition-colors">
+                    <input type="password" id="input-password" placeholder="新增時必填；編輯時留空表示不變更密碼" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500 transition-colors">
                 </div>
                 <div>
                     <label class="block font-bold text-slate-400 mb-1">功能群組權限 (System Role)</label>
@@ -177,6 +177,17 @@
 
         let allUsersCache = [];
 
+        // P0-5 (2026-12-10): 客戶端管理員門檻，僅為過渡措施。
+        // 注意：這只能擋住正常點按，無法擋住直接呼叫 API 的人；
+        // 真正的管制必須靠伺服器端 RLS（仍待修）。
+        function requireAdmin(actionName) {
+            if (String(CURRENT_USER_ROLE || "").trim().toLowerCase() !== "admin") {
+                alert("🚨 權限不足：只有系統管理員可以" + (actionName || "執行此操作") + "！");
+                return false;
+            }
+            return true;
+        }
+
         document.addEventListener("DOMContentLoaded", () => {
             document.getElementById("user-display").innerText = 
                 (currentRole === 'admin') ? `${currentOperator} (系統管理員)` : currentOperator;
@@ -198,7 +209,7 @@
             loader.classList.remove("hidden");
 
             try {
-                const res = await fetch(`${SUPABASE_URL}/rest/v1/users?order=username.asc`, {
+                const res = await fetch(`${SUPABASE_URL}/rest/v1/users?select=id,username,display_name,role,active,created_at&order=username.asc`, {
                     headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
                 });
                 if(!res.ok) throw new Error("遠端安全網路連線中斷");
@@ -279,7 +290,7 @@
 
                         <div class="bg-slate-900/60 rounded-xl p-2.5 border border-slate-800/80 font-mono text-[11px] space-y-1">
                             <div class="flex justify-between"><span class="text-slate-500">在職狀態:</span><span class="${statusStr === '在職' ? 'text-emerald-400' : statusStr === '留職' ? 'text-amber-400' : 'text-slate-400'} font-bold">${statusStr}</span></div>
-                            <div class="flex justify-between"><span class="text-slate-500">安全系統密碼:</span><span class="text-slate-200 font-bold tracking-wider">${user.password}</span></div>
+                            <div class="flex justify-between"><span class="text-slate-500">安全系統密碼:</span><span class="text-slate-400 font-bold">已設定（不顯示）</span></div>
                             <div class="flex justify-between"><span class="text-slate-500">資料列唯一碼:</span><span class="text-slate-600 text-[10px]">ID-${user.id}</span></div>
                             <div class="flex justify-between"><span class="text-slate-500">帳號配置日期:</span><span class="text-slate-400">${formatDate(user.created_at)}</span></div>
                         </div>
@@ -317,6 +328,7 @@
 
         // 📂 彈窗控制開關
         function openAddModal() {
+            if (!requireAdmin("新增帳號")) return;
             document.getElementById("modal-title").innerText = "配置全新權限同仁";
             document.getElementById("target-id").value = "";
             document.getElementById("input-username").value = "";
@@ -335,12 +347,13 @@
         }
 
         function openEditModal(userObj) {
+            if (!requireAdmin("編輯帳號")) return;
             document.getElementById("modal-title").innerText = `更動 [ ${userObj.display_name} ] 身分安全配置`;
             document.getElementById("target-id").value = userObj.id;
             document.getElementById("input-username").value = userObj.username;
             document.getElementById("input-username").disabled = true; // 主鍵索引不允許修改
             document.getElementById("input-display-name").value = userObj.display_name || "";
-            document.getElementById("input-password").value = userObj.password || "";
+            document.getElementById("input-password").value = ""; // P0-2: 編輯時不帶出密碼，留空表示不變更
             document.getElementById("input-role").value = userObj.role || "user";
             
             // 設定 Radio 選取對應的狀態 (在職 / 留職 / 離職)
@@ -378,6 +391,7 @@
 
         // 📤 表單驗證與雲端提交 (INSERT / PATCH)
         async function submitUserForm() {
+            if (!requireAdmin("新增或修改帳號")) return;
             const targetId = document.getElementById("target-id").value;
             const username = document.getElementById("input-username").value.trim();
             const displayName = document.getElementById("input-display-name").value.trim();
@@ -386,12 +400,12 @@
             const activeStatus = getRadioValue("input-active-status"); // 🌟 取得 Radio 選取的字串值 ("在職" | "留職" | "離職")
             const btnSubmit = document.getElementById("btn-modal-submit");
 
-            if(!username || !displayName || !password) {
-                alert("🚨 欄位阻擋：工號、姓名與安全密碼均為必填，不可留空！");
+            const isEdit = (targetId !== ""); // P0-2: 提前定義，供密碼必填判斷使用
+            if(!username || !displayName || (!isEdit && !password)) {
+                alert("🚨 欄位阻擋：工號、姓名為必填；新增帳號時密碼亦為必填，不可留空！");
                 return;
             }
 
-            const isEdit = (targetId !== "");
             
             // 阻擋惡意修改本尊或測試管理帳號的機制
             if (isEdit && (username === "120404" || username === "admin") && role !== "admin") {
@@ -405,10 +419,11 @@
             try {
                 const payload = {
                     display_name: displayName,
-                    password: password,
+                    // P0-2: 編輯時留空即不帶 password，保留原密碼；新增時必填。
                     role: role,
                     active: activeStatus // 🌟 寫入 / 更新 active varchar 欄位
                 };
+                if (password) payload.password = password; // P0-2: 有填才帶密碼；編輯留空即保留原密碼
 
                 let url = `${SUPABASE_URL}/rest/v1/users`;
                 let method = "POST";
@@ -449,6 +464,7 @@
 
         // ❌ 永久移除權限帳號
         async function deleteUser(id, displayName) {
+            if (!requireAdmin("刪除帳號")) return;
             if(displayName === "測試管理員" || id === 1) {
                 alert("🚨 資安防禦：核心系統出廠預設帳戶，禁止自前端直接移除！");
                 return;
