@@ -215,7 +215,7 @@
     </div>
 
         <script type="module">
-        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate, getSession, supabase } from "./auth-guard.js";
+        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate, formatDisplayDate, getSession, supabase } from "./auth-guard.js";
 
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
@@ -670,11 +670,9 @@
         }
 
         // 📅 時間字串優化轉換
-        // P2-3: 日期顯示用共用 formatLocalDate（本地 YYYY-MM-DD），再換成斜線。
+        // 日期顯示一律 yyyy/mm/dd，走 auth-guard.js 的共用 formatDisplayDate。
         function formatDate(isoString) {
-            if(!isoString) return "-";
-            try { return formatLocalDate(new Date(isoString)).replaceAll("-", "/"); }
-            catch(e) { return "-"; }
+            return formatDisplayDate(isoString);
         }
 
         // ---- Auth 遷移：將 inline onclick 需要的函式掛到全域 ----

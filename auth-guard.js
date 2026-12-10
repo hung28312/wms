@@ -121,6 +121,19 @@ export function formatLocalDate(d) {
   const day = String(dt.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
+// 顯示層日期一律 yyyy/mm/dd（例如 2026/12/10）。
+// 注意：這只用於顯示給使用者看；傳給資料庫 / API 查詢用的日期仍用
+// formatLocalDate 的 YYYY-MM-DD，不要混用。
+export function formatDisplayDate(v) {
+  if (!v) return "-";
+  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10).replaceAll("-", "/");
+  try {
+    const dt = new Date(v);
+    if (isNaN(dt)) return "-";
+    return formatLocalDate(dt).replaceAll("-", "/");
+  }
+  catch { return "-"; }
+}
 export function addDaysLocal(d, n) {
   const dt = new Date(d); dt.setDate(dt.getDate() + n); return dt;
 }
@@ -301,4 +314,4 @@ export async function flushOfflineQueue(sendOne, onProgress) {
 }
 
 // 供非 module 的舊式程式取用（各頁主要邏輯請優先用 import）。
-window.WMSAuth = { supabase, getSession, getProfile, requireAuth, requireRole, signOut, wmsFetch, wmsApi, wmsApiJson, showBanner, plainErrorMessage, formatLocalDate, addDaysLocal, formatTaipeiDateTime, formatTaipeiTime, parseContentRange, TAIPEI_TZ, callRpc, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, offlineQueueRemove, isOfflineError, flushOfflineQueue, OFFLINE_QUEUE_KEY };
+window.WMSAuth = { supabase, getSession, getProfile, requireAuth, requireRole, signOut, wmsFetch, wmsApi, wmsApiJson, showBanner, plainErrorMessage, formatLocalDate, addDaysLocal, formatDisplayDate, formatTaipeiDateTime, formatTaipeiTime, parseContentRange, TAIPEI_TZ, callRpc, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, offlineQueueRemove, isOfflineError, flushOfflineQueue, OFFLINE_QUEUE_KEY };

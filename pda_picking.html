@@ -216,7 +216,7 @@
     </main>
 
     <script type="module">
-        import { wmsFetch, wmsApi, wmsApiJson, callRpc, requireAuth, signOut, formatLocalDate, addDaysLocal, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, isOfflineError, flushOfflineQueue } from "./auth-guard.js";
+        import { wmsFetch, wmsApi, wmsApiJson, callRpc, requireAuth, signOut, formatLocalDate, addDaysLocal, formatDisplayDate, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, isOfflineError, flushOfflineQueue } from "./auth-guard.js";
         let currentPickerTableId = null;
         const currentUser = JSON.parse(sessionStorage.getItem("currentUser") || "{}"); // P0-12: 與登入同一儲存位置（sessionStorage），不再讀 localStorage
 
@@ -294,7 +294,7 @@
                     container.innerHTML = `
                         <div class="text-center py-10 text-gray-400 italic bg-white rounded-xl border border-dashed border-gray-300 px-4 space-y-1">
                             <p class="font-bold text-gray-500">📭 找不到對應的未完工單據</p>
-                            <p class="text-[11px]">區間：${startDateISO} ～ ${endDateISO}</p>
+                            <p class="text-[11px]">區間：${formatDisplayDate(startDateISO)} ～ ${formatDisplayDate(endDateISO)}</p>
                         </div>`;
                     return;
                 }
@@ -311,7 +311,7 @@
                                     <h4 class="font-bold text-base text-gray-800">${order.order_no || "未命名"}</h4>
                                 </div>
                                 <p class="text-xs text-gray-500 font-medium"><i class="fa-solid fa-truck-ramp-box text-gray-400 text-[11px]"></i> 客戶: ${order.ship_vendor || "未知廠商"}</p>
-                                <p class="text-[11px] text-blue-600 font-mono font-bold"><i class="fa-solid fa-calendar text-[10px]"></i> 出貨日: ${order.ship_date || "未定"}</p>
+                                <p class="text-[11px] text-blue-600 font-mono font-bold"><i class="fa-solid fa-calendar text-[10px]"></i> 出貨日: ${order.ship_date ? formatDisplayDate(order.ship_date) : "未定"}</p>
                             </div>
                             <div class="flex items-center gap-2 text-right">
                                 <span class="bg-blue-50 text-blue-600 font-mono text-xs font-bold px-2 py-1 rounded-md border border-blue-100">
@@ -509,7 +509,7 @@
             // 以下完整保留原本的畫面渲染與明細載入邏輯，不作任何更動
             document.getElementById("lbl-pallet-no").innerText = pInfo.pallet_no || "-";
             document.getElementById("lbl-vendor").innerText = pInfo.ship_vendor || "未指定";
-            document.getElementById("lbl-date").innerText = pInfo.ship_date || "-";
+            document.getElementById("lbl-date").innerText = pInfo.ship_date ? formatDisplayDate(pInfo.ship_date) : "-";
             document.getElementById("lbl-weight").innerText = `${pInfo.total_weight || 0} kg`;
             document.getElementById("lbl-cubic").innerText = `${pInfo.total_cubic || 0} 材`;
             document.getElementById("lbl-ratio").innerText = `${Math.round((pInfo.space_ratio || 0) * 100)} %`;
@@ -555,7 +555,7 @@
                     
                     let expHtml = !hasNoExp ? `
                         <span class="text-xs text-gray-500 font-medium"><i class="fa-solid fa-clock-rotate-left"></i> 產品效期:</span>
-                        <span class="text-sm font-mono text-red-600 font-bold">${item.exp_date}</span>
+                        <span class="text-sm font-mono text-red-600 font-bold">${formatDisplayDate(item.exp_date)}</span>
                     ` : `
                         <div class="flex items-center gap-2 w-full">
                             <span class="text-xs text-red-600 font-bold shrink-0 animate-pulse"><i class="fa-solid fa-triangle-exclamation"></i> 請設定效期:</span>
@@ -656,7 +656,7 @@
 
                 expBlock.innerHTML = `
                     <span class="text-xs text-gray-500 font-medium"><i class="fa-solid fa-clock-rotate-left"></i> 產品效期:</span>
-                    <span class="text-sm font-mono text-red-600 font-bold">${selectedDate}</span>
+                    <span class="text-sm font-mono text-red-600 font-bold">${formatDisplayDate(selectedDate)}</span>
                 `;
 
                 const card = document.getElementById(`picker-row-${index}`);

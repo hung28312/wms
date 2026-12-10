@@ -113,7 +113,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, requireAuth, formatLocalDate} from "./auth-guard.js";
+        import { wmsFetch, requireAuth, formatLocalDate, formatDisplayDate} from "./auth-guard.js";
         // 🌟 請在此處設定您的 GitHub 帳號與專案儲存庫名稱 🌟
         const GITHUB_OWNER = "sunright28"; 
         const GITHUB_REPO = "wms";   
@@ -233,7 +233,8 @@
                 const translatedData = rawData.map(item => {
                     let newItem = {};
                     Object.keys(fieldMapping).forEach(engKey => {
-                        if (item[engKey] !== undefined) newItem[fieldMapping[engKey]] = item[engKey];
+                        // 匯出檔的「最後同步時間」顯示 yyyy/mm/dd，其餘欄位原樣。
+                        if (item[engKey] !== undefined) newItem[fieldMapping[engKey]] = engKey === "updated_at" ? formatDisplayDate(item[engKey]) : item[engKey];
                     });
                     return newItem;
                 });

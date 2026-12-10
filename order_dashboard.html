@@ -106,7 +106,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, wmsApi, callRpc, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatTaipeiTime } from "./auth-guard.js";
+        import { wmsFetch, wmsApi, callRpc, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatDisplayDate, formatTaipeiTime } from "./auth-guard.js";
 
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
@@ -196,7 +196,7 @@
                                         <h3 class="font-black text-white text-base tracking-wide">${order.ship_vendor}</h3>
                                         <span class="text-[11px] font-mono bg-slate-900 px-2 py-0.5 rounded text-indigo-300 border border-slate-700/50">單號: ${order.order_no}</span>
                                     </div>
-                                    <p class="text-xs text-slate-400 mt-1">預計出貨日：<span class="font-mono text-slate-300 font-bold">${order.ship_date}</span> │ 包含棧板數：<span class="text-indigo-400 font-bold">${order.pallets.length} 個</span></p>
+                                    <p class="text-xs text-slate-400 mt-1">預計出貨日：<span class="font-mono text-slate-300 font-bold">${formatDisplayDate(order.ship_date)}</span> │ 包含棧板數：<span class="text-indigo-400 font-bold">${order.pallets.length} 個</span></p>
                                 </div>
                             </div>
 
@@ -336,7 +336,7 @@
                     const row = document.createElement("div");
                     row.className = "py-1 flex justify-between items-center text-[11px]";
                     row.innerHTML = `
-                        <div class="text-slate-300">${i+1}. <span class="font-bold text-slate-200">${item.item_no}</span> │ ${item.item_spec || ''} │ 效期: <span class="${item.exp_date!==item.ori_date?'text-amber-400 font-bold':''}">${item.exp_date}</span></div>
+                        <div class="text-slate-300">${i+1}. <span class="font-bold text-slate-200">${item.item_no}</span> │ ${item.item_spec || ''} │ 效期: <span class="${item.exp_date!==item.ori_date?'text-amber-400 font-bold':''}">${formatDisplayDate(item.exp_date)}</span></div>
                         <div class="text-slate-400 font-mono">進度: <span class="text-white font-bold">${item.qty_picked_pcs}</span>/${item.qty_target_pcs} 件 │ <span class="${item.status==='已完成'?'text-emerald-400':'text-slate-500'}">${item.status}</span></div>
                     `;
                     container.appendChild(row);
