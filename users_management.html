@@ -632,7 +632,7 @@
 
             const target = (allUsersCache || []).find(u => Number(u.id) === Number(targetId));
             const targetName = target ? (target.display_name || target.username) : targetId;
-            if (!confirm(`確定要重設 [ ${targetName} ] 的密碼嗎？\n重設後他原本的密碼立即失效，請立即把新暫時密碼告訴他，並請他首次登入後換成自己的密碼。`)) return;
+            // 2026-12-10 修正：不再跳原生二次確認對話框。彈窗上的「確認重設」按鈕本身就是一次確認；原生確認對話框在瀏覽器自動化環境下會被自動關掉，導致函式直接 return、什麼都沒做也沒提示。
 
             btnSubmit.disabled = true;
             btnSubmit.innerHTML = `<i class="fa-solid fa-spinner animate-spin mr-1"></i> 重設中...`;
