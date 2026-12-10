@@ -6,6 +6,15 @@
     <title>WMS行動撿貨系統_C)</title>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.12"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <style type="text/tailwindcss">
+        /* UI 主題第一批：全站字體改為 Noto Sans TC */
+        @theme {
+            --font-sans: 'Noto Sans TC', ui-sans-serif, system-ui, sans-serif;
+        }
+    </style>
     <!-- P1-17: html5-qrcode 鎖定 2.3.8（最新版，2023-04 後無新版）；原 unpkg 未鎖版。
      未加 integrity：未取得可驗證的 SRI 雜湊，勿自行猜雜湊，否則載入會被擋。 -->
     <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" crossorigin="anonymous"></script>
@@ -74,14 +83,14 @@
             })();
         </script>
 
-    <header id="app-header" class=" bg-blue-700 text-white shadow-md sticky top-0 z-50 px-4 py-3 flex justify-between items-center">
+    <header id="app-header" class=" bg-indigo-700 text-white shadow-md sticky top-0 z-50 px-4 py-3 flex justify-between items-center">
         <div class="flex items-center gap-2">
             <i class="fa-solid fa-barcode-read text-xl"></i>
             <h1 class="text-lg font-bold tracking-wider">PDA 安全撿貨</h1>
         </div>
         <div class="flex items-center gap-3">
-            <span id="user-badge" class="text-xs bg-blue-800 border border-blue-600 px-2 py-1 rounded font-mono"></span>
-            <button onclick="logout()" class="text-blue-200 hover:text-white text-sm"><i class="fa-solid fa-right-from-bracket"></i></button>
+            <span id="user-badge" class="text-sm bg-indigo-800 border border-indigo-600 px-2 py-1 rounded font-mono"></span>
+            <button onclick="logout()" class="text-indigo-200 hover:text-white text-sm"><i class="fa-solid fa-right-from-bracket"></i></button>
         </div>
     </header>
 
@@ -92,22 +101,22 @@
                 <h2 class="text-lg font-bold flex items-center gap-2 text-gray-700">
                     <i class="fa-solid fa-list-check"></i> 請選擇出貨波次
                 </h2>
-                <button onclick="loadOrders()" class="bg-white border border-gray-300 active:bg-gray-100 p-2 rounded-lg text-gray-600 shadow-xs flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-bold">
+                <button onclick="loadOrders()" class="bg-white border border-gray-300 active:bg-gray-100 p-2 rounded-lg text-gray-600 shadow-xs flex items-center justify-center gap-1 px-3 py-1.5 text-sm font-bold">
                     <i id="refresh-icon" class="fa-solid fa-arrow-rotate-right"></i> 重新整理
                 </button>
             </div>
 
             <div class="bg-white rounded-xl border border-gray-200 p-3 shadow-xs flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5 shrink-0">
-                    <i class="fa-solid fa-calendar-days text-blue-600 text-sm"></i>
-                    <span class="text-xs font-bold text-gray-600">基準日</span>
+                    <i class="fa-solid fa-calendar-days text-indigo-600 text-sm"></i>
+                    <span class="text-sm font-bold text-gray-600">基準日</span>
                 </div>
-                <input type="date" id="filter-date" onchange="loadOrders()" class="text-sm font-mono font-bold bg-gray-50 border border-gray-300 rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500 focus:bg-white text-gray-700">
+                <input type="date" id="filter-date" onchange="loadOrders()" class="text-sm font-mono font-bold bg-gray-50 border border-gray-300 rounded-lg px-2 py-1 focus:outline-none focus:border-indigo-500 focus:bg-white text-gray-700">
                 
                 <div class="flex items-center gap-1 shrink-0">
-                    <span class="text-xs font-bold text-gray-600">往後</span>
-                    <input type="number" id="filter-days" value="5" min="0" onchange="loadOrders()" class="w-12 text-center text-sm font-mono font-bold bg-gray-50 border border-gray-300 rounded-lg py-1 focus:outline-none focus:border-blue-500 focus:bg-white text-gray-700">
-                    <span class="text-xs font-bold text-gray-600">天</span>
+                    <span class="text-sm font-bold text-gray-600">往後</span>
+                    <input type="number" id="filter-days" value="5" min="0" onchange="loadOrders()" class="w-12 text-center text-sm font-mono font-bold bg-gray-50 border border-gray-300 rounded-lg py-1 focus:outline-none focus:border-indigo-500 focus:bg-white text-gray-700">
+                    <span class="text-sm font-bold text-gray-600">天</span>
                 </div>
 
             </div>
@@ -115,12 +124,12 @@
                 <p class="text-sm font-bold text-red-600 flex items-center gap-1">
                     <i class="fa-solid fa-circle-exclamation"></i> 聯絡雲端資料庫時發生技術錯誤
                 </p>
-                <div id="api-error-text" class="text-xs text-red-500 bg-white p-2.5 border border-red-100 rounded-md font-mono overflow-x-auto"></div>
+                <div id="api-error-text" class="text-sm text-red-500 bg-white p-2.5 border border-red-100 rounded-md font-mono overflow-x-auto"></div>
             </div>
 
             <div id="loader-orders" class="hidden text-center py-8 space-y-2">
-                <div class="inline-block animate-spin rounded-full h-6 w-6 border-3 border-blue-600 border-t-transparent"></div>
-                <p class="text-xs text-gray-400">正在同步未完工波次...</p>
+                <div class="inline-block animate-spin rounded-full h-6 w-6 border-3 border-indigo-600 border-t-transparent"></div>
+                <p class="text-sm text-gray-400">正在同步未完工波次...</p>
             </div>
 
             <div id="order-list" class="space-y-3"></div>
@@ -132,7 +141,7 @@
                 <button onclick="backToOrders()" class="bg-gray-200 active:bg-gray-300 text-gray-700 px-3 py-2 rounded-xl text-sm font-bold">
                     <i class="fa-solid fa-chevron-left"></i> 返回清單
                 </button>
-                <span class="bg-amber-100 text-amber-800 border border-amber-200 px-3 py-1 rounded-full text-xs font-bold animate-pulse">
+                <span class="bg-amber-100 text-amber-800 border border-amber-200 px-3 py-1 rounded-full text-sm font-bold animate-pulse">
                     <i class="fa-solid fa-thumbtack"></i> 撿貨執行中
                 </span>
             </div>
@@ -140,74 +149,74 @@
             <div class="bg-gradient-to-br from-gray-800 to-gray-900 text-white rounded-2xl p-4 shadow-md space-y-3">
                 <div class="flex justify-between items-start border-b border-gray-700 pb-2">
                     <div>
-                        <p class="text-xs text-gray-400 font-medium">棧板單號</p>
+                        <p class="text-sm text-gray-400 font-medium">棧板單號</p>
                         <h3 class="text-xl font-mono font-bold tracking-tight" id="lbl-pallet-no">-</h3>
                     </div>
                     <div class="text-right">
-                        <p class="text-xs text-gray-400 font-medium">出貨廠商</p>
-                        <span class="text-sm font-bold bg-blue-900/50 text-blue-300 px-2 py-0.5 rounded border border-blue-700" id="lbl-vendor">-</span>
+                        <p class="text-sm text-gray-400 font-medium">出貨廠商</p>
+                        <span class="text-sm font-bold bg-indigo-900/50 text-indigo-300 px-2 py-0.5 rounded border border-indigo-700" id="lbl-vendor">-</span>
                     </div>
                 </div>
                 
                 <div class="grid grid-cols-3 gap-2 text-center">
                     <div class="bg-gray-800/50 p-2 rounded-lg border border-gray-700">
-                        <p class="text-[10px] text-gray-400">出貨日期</p>
-                        <p class="text-xs font-bold mt-0.5" id="lbl-date">-</p>
+                        <p class="text-xs text-gray-400">出貨日期</p>
+                        <p class="text-sm font-bold mt-0.5" id="lbl-date">-</p>
                     </div>
                     <div class="bg-gray-800/50 p-2 rounded-lg border border-gray-700">
-                        <p class="text-[10px] text-gray-400">棧板總重</p>
-                        <p class="text-xs font-bold mt-0.5 text-blue-300" id="lbl-weight">-</p>
+                        <p class="text-xs text-gray-400">棧板總重</p>
+                        <p class="text-sm font-bold mt-0.5 text-indigo-300" id="lbl-weight">-</p>
                     </div>
                     <div class="bg-gray-800/50 p-2 rounded-lg border border-gray-700">
-                        <p class="text-[10px] text-gray-400">總材積</p>
-                        <p class="text-xs font-bold mt-0.5" id="lbl-cubic">-</p>
+                        <p class="text-xs text-gray-400">總材積</p>
+                        <p class="text-sm font-bold mt-0.5" id="lbl-cubic">-</p>
                     </div>
                     <div class="bg-gray-800/50 p-2 rounded-lg border border-gray-700 col-span-1">
-                        <p class="text-[10px] text-gray-400">容積佔比</p>
-                        <p class="text-xs font-bold mt-0.5 text-amber-400" id="lbl-ratio">-</p>
+                        <p class="text-xs text-gray-400">容積佔比</p>
+                        <p class="text-sm font-bold mt-0.5 text-amber-400" id="lbl-ratio">-</p>
                     </div>
                     <div class="bg-gray-800/50 p-2 rounded-lg border border-gray-700 col-span-2">
-                        <p class="text-[10px] text-gray-400">主單總件數</p>
-                        <p class="text-xs font-bold mt-0.5 text-green-400" id="lbl-pieces">-</p>
+                        <p class="text-xs text-gray-400">主單總件數</p>
+                        <p class="text-sm font-bold mt-0.5 text-green-400" id="lbl-pieces">-</p>
                     </div>
                 </div>
             </div>
 
-            <div class="bg-blue-50 border border-blue-200 rounded-xl p-2.5 space-y-2 shadow-xs">
-                <div id="scan-feedback-bar" class="hidden text-center text-xs font-bold p-2 rounded-lg shadow-sm transition-all"></div>
+            <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2.5 space-y-2 shadow-xs">
+                <div id="scan-feedback-bar" class="hidden text-center text-sm font-bold p-2 rounded-lg shadow-sm transition-all"></div>
 
                 <!-- P2 離線佇列（P0-10）：有待補送的操作時才顯示；離線時絕不假裝已寫入 -->
-                <div id="offline-queue-bar" class="hidden text-center text-xs font-bold p-2 rounded-lg shadow-sm bg-amber-500 text-white flex items-center justify-between gap-2">
+                <div id="offline-queue-bar" class="hidden text-center text-sm font-bold p-2 rounded-lg shadow-sm bg-amber-500 text-white flex items-center justify-between gap-2">
                     <span id="offline-queue-text">📶 離線佇列：0 筆待補送</span>
                     <button onclick="flushQueueManually()" class="bg-white text-amber-700 rounded-lg px-2 py-1 font-bold shrink-0">立即補送</button>
                 </div>
 
                 <div class="flex items-center gap-2">
-                    <div class="text-blue-600 animate-pulse shrink-0 pl-1">
+                    <div class="text-indigo-600 animate-pulse shrink-0 pl-1">
                         <i class="fa-solid fa-expand text-base"></i>
                     </div>
                     <input type="text" id="pda-scan-input" 
-                           class="w-full bg-white border border-gray-300 rounded-lg p-2 text-sm font-mono focus:outline-none focus:border-blue-600 shadow-inner" 
+                           class="w-full bg-white border border-gray-300 rounded-lg p-2 text-sm font-mono focus:outline-none focus:border-indigo-600 shadow-inner" 
                            placeholder="點擊輸入，或點下方按鈕開鏡頭...">
                 </div>
                 
-                <button onclick="toggleCameraScanner()" id="btn-toggle-camera" class="w-full bg-blue-600 active:bg-blue-800 text-white font-bold py-2 rounded-lg text-xs flex items-center justify-center gap-2 shadow-xs">
+                <button onclick="toggleCameraScanner()" id="btn-toggle-camera" class="w-full bg-indigo-600 active:bg-indigo-800 text-white font-bold py-2 rounded-lg text-sm flex items-center justify-center gap-2 shadow-xs">
                     <i class="fa-solid fa-camera"></i> <span id="btn-camera-text">開啟手機相機掃描</span>
                 </button>
 
-                <div id="camera-scanner-container" class="hidden overflow-hidden rounded-xl border-2 border-blue-300 bg-black">
+                <div id="camera-scanner-container" class="hidden overflow-hidden rounded-xl border-2 border-indigo-300 bg-black">
                     <div id="qr-reader" class="w-full"></div>
                 </div>
             </div>
 
-            <p class="text-xs font-bold text-gray-500 px-1 flex justify-between">
+            <p class="text-sm font-bold text-gray-500 px-1 flex justify-between">
                 <span>💡 排序：重量(大➔小) + FIFO效期</span>
-                <span class="text-blue-600 font-mono">順序已鎖定</span>
+                <span class="text-indigo-600 font-mono">順序已鎖定</span>
             </p>
 
             <div id="loader-items" class="hidden text-center py-8 space-y-2">
-                <div class="inline-block animate-spin rounded-full h-6 w-6 border-3 border-blue-600 border-t-transparent"></div>
-                <p class="text-xs text-gray-400">正在運算 FIFO 優先度明細...</p>
+                <div class="inline-block animate-spin rounded-full h-6 w-6 border-3 border-indigo-600 border-t-transparent"></div>
+                <p class="text-sm text-gray-400">正在運算 FIFO 優先度明細...</p>
             </div>
 
             <div id="item-list" class="space-y-3 pb-6"></div>
@@ -294,7 +303,7 @@
                     container.innerHTML = `
                         <div class="text-center py-10 text-gray-400 italic bg-white rounded-xl border border-dashed border-gray-300 px-4 space-y-1">
                             <p class="font-bold text-gray-500">📭 找不到對應的未完工單據</p>
-                            <p class="text-[11px]">區間：${formatDisplayDate(startDateISO)} ～ ${formatDisplayDate(endDateISO)}</p>
+                            <p class="text-sm">區間：${formatDisplayDate(startDateISO)} ～ ${formatDisplayDate(endDateISO)}</p>
                         </div>`;
                     return;
                 }
@@ -307,21 +316,21 @@
                         <div onclick="toggleOrderGroup(${order.id})" class="p-4 bg-white active:bg-gray-50 flex justify-between items-center cursor-pointer border-b border-gray-100">
                             <div class="space-y-0.5">
                                 <div class="flex items-center gap-2">
-                                    <span class="bg-gray-800 text-white font-mono text-[11px] font-bold px-1.5 py-0.5 rounded">波次</span>
+                                    <span class="bg-gray-800 text-white font-mono text-xs font-bold px-1.5 py-0.5 rounded">波次</span>
                                     <h4 class="font-bold text-base text-gray-800">${order.order_no || "未命名"}</h4>
                                 </div>
-                                <p class="text-xs text-gray-500 font-medium"><i class="fa-solid fa-truck-ramp-box text-gray-400 text-[11px]"></i> 客戶: ${order.ship_vendor || "未知廠商"}</p>
-                                <p class="text-[11px] text-blue-600 font-mono font-bold"><i class="fa-solid fa-calendar text-[10px]"></i> 出貨日: ${order.ship_date ? formatDisplayDate(order.ship_date) : "未定"}</p>
+                                <p class="text-sm text-gray-500 font-medium"><i class="fa-solid fa-truck-ramp-box text-gray-400 text-[11px]"></i> 客戶: ${order.ship_vendor || "未知廠商"}</p>
+                                <p class="text-sm text-indigo-600 font-mono font-bold"><i class="fa-solid fa-calendar text-[10px]"></i> 出貨日: ${order.ship_date ? formatDisplayDate(order.ship_date) : "未定"}</p>
                             </div>
                             <div class="flex items-center gap-2 text-right">
-                                <span class="bg-blue-50 text-blue-600 font-mono text-xs font-bold px-2 py-1 rounded-md border border-blue-100">
+                                <span class="bg-indigo-50 text-indigo-600 font-mono text-sm font-bold px-2 py-1 rounded-md border border-indigo-100">
                                     進度: ${order.pallets_picked || 0} / ${order.total_pallets || 0} 板
                                 </span>
                                 <i id="arrow-${order.id}" class="fa-solid fa-chevron-down text-gray-400 transition-transform"></i>
                             </div>
                         </div>
                         <div id="sub-pallets-${order.id}" class="hidden bg-gray-50/50 divide-y divide-gray-100">
-                            <div class="p-4 text-center text-xs text-gray-400"><i class="fa-solid fa-spinner animate-spin"></i> 正在連線查閱所有棧板...</div>
+                            <div class="p-4 text-center text-sm text-gray-400"><i class="fa-solid fa-spinner animate-spin"></i> 正在連線查閱所有棧板...</div>
                         </div>
                     `;
                     container.appendChild(card);
@@ -355,7 +364,7 @@
 
                     subBox.innerHTML = ""; 
                     if (childPallets.length === 0) {
-                        subBox.innerHTML = `<div class="p-3 text-center text-xs text-gray-400 italic">⚠️ 本波次單據底下無配置任何棧板</div>`;
+                        subBox.innerHTML = `<div class="p-3 text-center text-sm text-gray-400 italic">⚠️ 本波次單據底下無配置任何棧板</div>`;
                         return;
                     }
 
@@ -420,10 +429,10 @@
                                 </div>
                                 <div>
                                     <p class="font-mono text-sm font-bold text-gray-700">${p.pallet_no || '未編號'}${lockIcon}</p>
-                                    <p class="text-[11px] text-gray-400">規格: ${p.total_pieces || 0}件 / ${p.total_weight || 0}kg</p>
+                                    <p class="text-xs text-gray-400">規格: ${p.total_pieces || 0}件 / ${p.total_weight || 0}kg</p>
                                 </div>
                             </div>
-                            <span class="text-xs font-bold px-2.5 py-1 rounded-md border shadow-2xs ${badgeColor}">
+                            <span class="text-sm font-bold px-2.5 py-1 rounded-md border shadow-2xs ${badgeColor}">
                                 ${statusText} <i class="fa-solid fa-chevron-right text-[9px] ml-0.5"></i>
                             </span>
                         `;
@@ -443,7 +452,7 @@
                         subBox.appendChild(row);
                     });
                 } catch (err) {
-                    subBox.innerHTML = `<div class="p-3 text-xs text-red-500 bg-red-50 font-mono">❌ 讀取失敗: ${err.message}</div>`;
+                    subBox.innerHTML = `<div class="p-3 text-sm text-red-500 bg-red-50 font-mono">❌ 讀取失敗: ${err.message}</div>`;
                 }
             }
         }
@@ -554,13 +563,13 @@
                     }
                     
                     let expHtml = !hasNoExp ? `
-                        <span class="text-xs text-gray-500 font-medium"><i class="fa-solid fa-clock-rotate-left"></i> 產品效期:</span>
-                        <span class="text-sm font-mono text-red-600 font-bold">${formatDisplayDate(item.exp_date)}</span>
+                        <span class="text-sm text-gray-500 font-medium"><i class="fa-solid fa-clock-rotate-left"></i> 產品效期:</span>
+                        <span class="text-base font-mono text-red-600 font-bold">${formatDisplayDate(item.exp_date)}</span>
                     ` : `
                         <div class="flex items-center gap-2 w-full">
-                            <span class="text-xs text-red-600 font-bold shrink-0 animate-pulse"><i class="fa-solid fa-triangle-exclamation"></i> 請設定效期:</span>
-                            <input type="date" id="input-exp-${item.id}" class="text-xs border border-amber-300 rounded px-1.5 py-1 focus:outline-none focus:border-blue-500 font-mono bg-white grow">
-                            <button onclick="updateExpiry(${item.id}, ${index})" id="btn-save-exp-${item.id}" class="bg-amber-600 active:bg-amber-700 text-white text-xs font-bold px-2.5 py-1.5 rounded shadow-xs shrink-0 flex items-center gap-1">
+                            <span class="text-sm text-red-600 font-bold shrink-0 animate-pulse"><i class="fa-solid fa-triangle-exclamation"></i> 請設定效期:</span>
+                            <input type="date" id="input-exp-${item.id}" class="text-sm border border-amber-300 rounded px-1.5 py-1 focus:outline-none focus:border-indigo-500 font-mono bg-white grow">
+                            <button onclick="updateExpiry(${item.id}, ${index})" id="btn-save-exp-${item.id}" class="bg-amber-600 active:bg-amber-700 text-white text-sm font-bold px-2.5 py-1.5 rounded shadow-xs shrink-0 flex items-center gap-1">
                                 <i class="fa-solid fa-floppy-disk"></i> 儲存
                             </button>
                         </div>
@@ -569,39 +578,39 @@
                     let progressBoxClass = isDone ? "text-center bg-green-100 p-1.5 rounded-lg border border-green-300 text-green-800" : "text-center bg-gray-100 p-1.5 rounded-lg border border-gray-300";
                     let countTextClass = isDone ? "text-green-700 font-black" : "text-blue-600";
                     let btnHtml = isDone ? `<i class="fa-solid fa-circle-check"></i> 本品項已全數點收` : `<i class="fa-solid fa-plus-circle"></i> 手動點收一件 (+1)`;
-                    let btnClass = isDone ? "w-full mt-2 bg-green-600 text-white font-bold py-2.5 rounded-xl text-sm shadow-sm flex items-center justify-center gap-1 cursor-not-allowed" : "w-full mt-2 bg-gray-800 active:bg-blue-700 text-white font-bold py-2.5 rounded-xl text-sm shadow-sm flex items-center justify-center gap-1 transition-colors";
+                    let btnClass = isDone ? "w-full mt-2 bg-green-600 text-white font-bold py-2.5 rounded-xl text-sm shadow-sm flex items-center justify-center gap-1 cursor-not-allowed" : "w-full mt-2 bg-gray-800 active:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-sm shadow-sm flex items-center justify-center gap-1 transition-colors";
                     let btnAction = isDone ? "" : `onclick="addPickCount(${index})"`;
 
-                    let itemStatusBadge = `<span id="item-status-badge-${index}" class="text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-gray-100 text-gray-500">${item.status || '待撿貨'}</span>`;
-                    if (item.status === "撿貨中") itemStatusBadge = `<span id="item-status-badge-${index}" class="text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-blue-100 text-blue-700">撿貨中</span>`;
-                    if (item.status === "已完成" || isDone) itemStatusBadge = `<span id="item-status-badge-${index}" class="text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-green-100 text-green-700">已完成</span>`;
+                    let itemStatusBadge = `<span id="item-status-badge-${index}" class="text-xs px-1.5 py-0.5 rounded-md font-bold bg-gray-100 text-gray-500">${item.status || '待撿貨'}</span>`;
+                    if (item.status === "撿貨中") itemStatusBadge = `<span id="item-status-badge-${index}" class="text-xs px-1.5 py-0.5 rounded-md font-bold bg-blue-100 text-blue-700">撿貨中</span>`;
+                    if (item.status === "已完成" || isDone) itemStatusBadge = `<span id="item-status-badge-${index}" class="text-xs px-1.5 py-0.5 rounded-md font-bold bg-green-100 text-green-700">已完成</span>`;
 
                     itemCard.innerHTML = `
                         <div class="flex justify-between items-center">
                             <div class="flex items-center gap-1.5">
-                                <span class="text-[11px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded font-mono font-bold">項次 ${item.line_no || '001'}</span>
+                                <span class="text-xs bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded font-mono font-bold">項次 ${item.line_no || '001'}</span>
                                 ${itemStatusBadge}
                             </div>
-                            <span class="text-xs bg-blue-50 text-blue-700 font-mono font-bold px-2 py-0.5 rounded border border-blue-100">單箱重: ${item.unit_weight || 0} kg</span>
+                            <span class="text-sm bg-indigo-50 text-indigo-700 font-mono font-bold px-2 py-0.5 rounded border border-indigo-100">單箱重: ${item.unit_weight || 0} kg</span>
                         </div>
                         <div class="space-y-0.5">
-                            <p class="text-xs font-mono tracking-wide text-gray-400 font-bold">${item.item_no || '-'}</p>
+                            <p class="text-sm font-mono tracking-wide text-gray-400 font-bold">${item.item_no || '-'}</p>
                             <h4 class="text-base font-black text-gray-900 tracking-tight leading-tight">${item.item_name || '-'}</h4>
                         </div>
                         <div id="exp-block-${item.id}" class="bg-gray-50 p-2 rounded-lg flex justify-between items-center border border-gray-100">
                             ${expHtml}
                         </div>
                         <div class="grid grid-cols-3 gap-2 pt-1">
-                            <div class="text-center bg-blue-50/50 p-1.5 rounded-lg border border-blue-100/60">
-                                <p class="text-[10px] text-blue-500 font-medium">預計撿貨數</p>
-                                <p class="text-sm font-black font-mono text-blue-700 mt-0.5">${item.qty_target_text || '0'}</p>
+                            <div class="text-center bg-indigo-50/50 p-1.5 rounded-lg border border-indigo-100/60">
+                                <p class="text-xs text-indigo-500 font-medium">預計撿貨數</p>
+                                <p class="text-sm font-black font-mono text-indigo-700 mt-0.5">${item.qty_target_text || '0'}</p>
                             </div>
                             <div class="text-center bg-gray-50 p-1.5 rounded-lg">
-                                <p class="text-[10px] text-gray-400 font-medium">訂單原始數</p>
+                                <p class="text-xs text-gray-400 font-medium">訂單原始數</p>
                                 <p class="text-sm font-bold font-mono text-gray-600 mt-0.5">${item.qty_order_text || '0'}</p>
                             </div>
                             <div id="progress-box-${index}" class="${progressBoxClass}">
-                                <p class="text-[10px] text-gray-500 font-medium">點收進度</p>
+                                <p class="text-xs text-gray-500 font-medium">點收進度</p>
                                 <p class="text-sm font-black font-mono mt-0.5">
                                     <span id="picked-pcs-${index}" class="${countTextClass}">${item.qty_picked_pcs}</span> 
                                     <span class="text-gray-400">/</span> 
@@ -655,7 +664,7 @@
                 if (currentPalletItems[index]) currentPalletItems[index].exp_date = selectedDate;
 
                 expBlock.innerHTML = `
-                    <span class="text-xs text-gray-500 font-medium"><i class="fa-solid fa-clock-rotate-left"></i> 產品效期:</span>
+                    <span class="text-sm text-gray-500 font-medium"><i class="fa-solid fa-clock-rotate-left"></i> 產品效期:</span>
                     <span class="text-sm font-mono text-red-600 font-bold">${formatDisplayDate(selectedDate)}</span>
                 `;
 
@@ -716,7 +725,7 @@
             }
             const badge = document.getElementById(`item-status-badge-${index}`);
             if (badge) {
-                if (pending > 0) { badge.innerText = "待補送"; badge.className = "text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-amber-100 text-amber-700"; }
+                if (pending > 0) { badge.innerText = "待補送"; badge.className = "text-xs px-1.5 py-0.5 rounded-md font-bold bg-amber-100 text-amber-700"; }
                 else badge.innerText = item.status || "待撿貨";
             }
         }
@@ -868,7 +877,7 @@
             const badge = document.getElementById(`item-status-badge-${index}`);
             if (countText) countText.innerText = item.qty_picked_pcs;
             if (badge) {
-                badge.className = nextItemStatus === "已完成" ? "text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-green-100 text-green-700" : "text-[10px] px-1.5 py-0.5 rounded-md font-bold bg-blue-100 text-blue-700";
+                badge.className = nextItemStatus === "已完成" ? "text-xs px-1.5 py-0.5 rounded-md font-bold bg-green-100 text-green-700" : "text-xs px-1.5 py-0.5 rounded-md font-bold bg-blue-100 text-blue-700";
                 badge.innerText = nextItemStatus;
             }
             if (item.qty_picked_pcs === targetPcs) {

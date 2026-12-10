@@ -6,6 +6,15 @@
     <title>WMS 倉儲管理系統</title>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.12"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <style type="text/tailwindcss">
+        /* UI 主題第一批：全站字體改為 Noto Sans TC */
+        @theme {
+            --font-sans: 'Noto Sans TC', ui-sans-serif, system-ui, sans-serif;
+        }
+    </style>
     <script src="supabase-config.js"></script>
     <script type="module" src="auth-guard.js"></script>
 </head>
@@ -183,15 +192,15 @@ const menuItems = [
 id: 'picking',
 allowedRoles: ['admin', 'user'],
 html: `
-<a href="pda_picking.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-blue-500/50 hover:shadow-blue-900/20 transition-all duration-200 group block">
-<div class="bg-blue-500/10 text-blue-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
+<a href="pda_picking.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-indigo-500/50 hover:shadow-indigo-900/20 transition-all duration-200 group block">
+<div class="bg-indigo-500/10 text-indigo-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
 <i class="fa-solid fa-barcode text-xl"></i>
 </div>
 <div class="flex-1">
-<h2 class="text-base font-bold text-slate-200 group-hover:text-blue-400 transition-colors">撿貨作業</h2>
+<h2 class="text-base font-bold text-slate-200 group-hover:text-indigo-400 transition-colors">撿貨作業</h2>
 <p class="text-xs text-slate-400 mt-0.5">現場 PDA / PAD 刷碼、效期確認及棧板點收</p>
 </div>
-<div class="text-slate-500 group-hover:text-blue-400 transition-colors">
+<div class="text-slate-500 group-hover:text-indigo-400 transition-colors">
 <i class="fa-solid fa-chevron-right text-sm"></i>
 </div>
 </a>`
