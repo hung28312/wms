@@ -6,6 +6,8 @@
     <title>WMS 訂單管理控制台</title>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="supabase-config.js"></script>
+    <script type="module" src="auth-guard.js"></script>
 </head>
 <body class="bg-slate-900 text-slate-100 font-sans antialiased min-h-screen p-4 md:p-8">
         <script>
@@ -103,15 +105,15 @@
         <p class="text-center text-[11px] text-slate-600 font-mono">Secure Enterprise Routing Network | © 2026 WMS Control.</p>
     </div>
 
-    <script>
-        const SUPABASE_URL = "https://mmqvewwmpzutyzrovnkp.supabase.co";
-        const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1tcXZld3dtcHp1dHl6cm92bmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAyOTE0OTYsImV4cCI6MjA5NTg2NzQ5Nn0.taGVo2jp3Z5BQ0jmZiC0j-Yn5oVryFbHiopHst8NK14";
+    <script type="module">
+        import { wmsFetch, requireAuth, requireRole } from "./auth-guard.js";
 
-        const urlParams = new URLSearchParams(window.location.search);
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
 
-        document.addEventListener("DOMContentLoaded", () => {
+        document.addEventListener("DOMContentLoaded", async () => {
+            await requireAuth();
+            await requireRole(["admin", "supervisor"]);
             // 顯示精確的使用者名稱與職稱
             currentRole === 'admin' 
             ? document.getElementById("user-display").innerText = `${currentOperator} (系統管理員)` 
@@ -140,8 +142,8 @@
             content.innerHTML = ""; loader.classList.remove("hidden");
 
             try {
-                const url = `${SUPABASE_URL}/rest/v1/pallet_orders?select=*,users(display_name)&ship_date=gte.${start}&ship_date=lte.${end}&order=id.asc`;
-                const res = await fetch(url, { headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` } });
+                const url = `/pallet_orders?select=*,users(display_name)&ship_date=gte.${start}&ship_date=lte.${end}&order=id.asc`;
+                const res = await wmsFetch(url);
                 if (!res.ok) throw new Error(await res.text());
                 const rawPallets = await res.json();
 
@@ -325,7 +327,7 @@
         async function fetchPalletItemsSub(palletId) {
             const container = document.getElementById(`item-list-sub-${palletId}`);
             try {
-                const res = await fetch(`${SUPABASE_URL}/rest/v1/pallet_items?order_pallet_id=eq.${palletId}&order=id.asc`, { headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` } });
+                const res = await wmsFetch(`/pallet_items?order_pallet_id=eq.${palletId}&order=id.asc`);
                 const items = await res.json();
                 if(items.length === 0) { container.innerHTML = `<div class="text-slate-600 italic p-1">無品項資料</div>`; return; }
                 container.innerHTML = "";
@@ -357,28 +359,26 @@
             try {
                 for(let pid of palletIds) {
                     if(!targetOrderId) {
-                        const checkOrderRes = await fetch(`${SUPABASE_URL}/rest/v1/pallet_orders?id=eq.${pid}&select=order_id`, {
-                            headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
-                        });
+                        const checkOrderRes = await wmsFetch(`/pallet_orders?id=eq.${pid}&select=order_id`);
                         if (!checkOrderRes.ok) { failedSteps.push(`查詢棧板 ${pid} 的 orders ID（HTTP ${checkOrderRes.status}）`); break; }
                         const checkData = await checkOrderRes.json();
                         if(checkData && checkData.length > 0) targetOrderId = checkData[0].order_id;
                     }
-                    const delItemsRes = await fetch(`${SUPABASE_URL}/rest/v1/pallet_items?order_pallet_id=eq.${pid}`, {
+                    const delItemsRes = await wmsFetch(`/pallet_items?order_pallet_id=eq.${pid}`, {
                         method: "DELETE",
-                        headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
+                        headers: { }
                     });
                     if (!delItemsRes.ok) { failedSteps.push(`刪除棧板 ${pid} 的物料（HTTP ${delItemsRes.status}）`); break; }
-                    const delPalletRes = await fetch(`${SUPABASE_URL}/rest/v1/pallet_orders?id=eq.${pid}`, {
+                    const delPalletRes = await wmsFetch(`/pallet_orders?id=eq.${pid}`, {
                         method: "DELETE",
-                        headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
+                        headers: { }
                     });
                     if (!delPalletRes.ok) { failedSteps.push(`刪除棧板 ${pid}（HTTP ${delPalletRes.status}）`); break; }
                 }
                 if (failedSteps.length === 0 && targetOrderId) {
-                    const deleteMainOrderRes = await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${targetOrderId}`, {
+                    const deleteMainOrderRes = await wmsFetch(`/orders?id=eq.${targetOrderId}`, {
                         method: "DELETE",
-                        headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Prefer": "return=minimal" }
+                        headers: { "Prefer": "return=minimal" }
                     });
                     if(!deleteMainOrderRes.ok) failedSteps.push(`刪除 orders 總檔 ${targetOrderId}（HTTP ${deleteMainOrderRes.status}）`);
                 }
@@ -399,29 +399,27 @@
             if(!confirm(`⚠️ 確定要將棧板 [ ${palletNo} ] 退回待撿貨狀態嗎？`)) return;
 
             try {
-                const orderRes = await fetch(`${SUPABASE_URL}/rest/v1/pallet_orders?id=eq.${palletId}`, {
+                const orderRes = await wmsFetch(`/pallet_orders?id=eq.${palletId}`, {
                     method: "PATCH",
-                    headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ status: "待撿貨", start_time: null, end_time: null, picker_id: null })
                 });
                 if(!orderRes.ok) throw new Error("主檔更新失敗");
 
-                const itemsRes = await fetch(`${SUPABASE_URL}/rest/v1/pallet_items?order_pallet_id=eq.${palletId}`, { headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` } });
+                const itemsRes = await wmsFetch(`/pallet_items?order_pallet_id=eq.${palletId}`);
                 const currentItems = await itemsRes.json();
 
                 for(let item of currentItems) {
-                    await fetch(`${SUPABASE_URL}/rest/v1/pallet_items?id=eq.${item.id}`, {
+                    await wmsFetch(`/pallet_items?id=eq.${item.id}`, {
                         method: "PATCH",
-                        headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+                        headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ status: "待撿貨", qty_picked_pcs: 0, exp_date: item.ori_date })
                     });
                 }
 
                 if(orderId) {
                     try {
-                        const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${orderId}&select=pallets_picked`, {
-                            headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
-                        });
+                        const checkRes = await wmsFetch(`/orders?id=eq.${orderId}&select=pallets_picked`);
                         
                         if(checkRes.ok) {
                             const orderRecord = await checkRes.json();
@@ -429,9 +427,9 @@
                                 const currentPicked = parseInt(orderRecord[0].pallets_picked) || 0;
                                 const updatedPicked = Math.max(0, currentPicked - 1);
                                 
-                                await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${orderId}`, {
+                                await wmsFetch(`/orders?id=eq.${orderId}`, {
                                     method: "PATCH",
-                                    headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+                                    headers: { "Content-Type": "application/json" },
                                     body: JSON.stringify({ pallets_picked: updatedPicked })
                                 });
                             }
@@ -472,6 +470,11 @@
                 return "00:00:00";
             }
         }
-    </script>
+    // ---- Auth 遷移：將 inline onclick 需要的函式掛到全域 ----
+window.fetchOrdersByGroup = fetchOrdersByGroup;
+window.togglePalletPanel = togglePalletPanel;
+window.deleteEntireOrderGroup = deleteEntireOrderGroup;
+window.rollbackPallet = rollbackPallet;
+</script>
 </body>
 </html>

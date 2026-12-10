@@ -30,6 +30,8 @@
             object-fit: cover !important;
         }
     </style>
+    <script src="supabase-config.js"></script>
+    <script type="module" src="auth-guard.js"></script>
 </head>
 <body class="bg-gray-100 text-gray-900 font-sans antialiased select-none">
         <script>
@@ -205,9 +207,8 @@
 
     </main>
 
-    <script>
-        const SUPABASE_URL = "https://mmqvewwmpzutyzrovnkp.supabase.co";
-        const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1tcXZld3dtcHp1dHl6cm92bmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAyOTE0OTYsImV4cCI6MjA5NTg2NzQ5Nn0.taGVo2jp3Z5BQ0jmZiC0j-Yn5oVryFbHiopHst8NK14";
+    <script type="module">
+        import { wmsFetch, requireAuth, signOut } from "./auth-guard.js";
         let currentPickerTableId = null;
         const currentUser = JSON.parse(sessionStorage.getItem("currentUser") || "{}"); // P0-12: 與登入同一儲存位置（sessionStorage），不再讀 localStorage
 
@@ -219,14 +220,12 @@
 
         let html5QrScanner = null;
         let isProcessingScan = false; // 防重覆觸發鎖
-        function logout() {
+        async function logout() {
             if (confirm("確定要登出系統並切換作業帳號嗎？")) {
                 stopCameraScanner();
-                // P0-12 (2026-12-10): 登入寫 sessionStorage，登出就清 sessionStorage，
-                // 並順便清除舊的 localStorage 殘留，避免下一班沿用上一班身分。
-                sessionStorage.removeItem("currentUser");
-                sessionStorage.clear();
-                localStorage.removeItem("currentUser");
+                // Auth 遷移：登出須呼叫 Supabase Auth 登出（清 session + 本機登入資料），
+                // 只清 sessionStorage 會留下 Auth session，下一班仍可用舊身分呼叫 API。
+                await signOut();
                 currentPickerTableId = null;
                 CURRENT_USER_ID = ""; // P0-12: 修正錯字（原為 CURRENT_USER_）
                 CURRENT_USER_NAME = "";
@@ -282,11 +281,9 @@
 
             try {
                 // 🎯 3. 修改 API URL 條件：將新計算出來的「前1天」與「後N天」代入查詢
-                const apiFilterUrl = `${SUPABASE_URL}/rest/v1/orders?ship_date=gte.${startDateISO}&ship_date=lte.${endDateISO}&order=ship_date.asc,id.asc`;
+                const apiFilterUrl = `/orders?ship_date=gte.${startDateISO}&ship_date=lte.${endDateISO}&order=ship_date.asc,id.asc`;
                 
-                const response = await fetch(apiFilterUrl, {
-                    headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
-                });
+                const response = await wmsFetch(apiFilterUrl);
                 if (!response.ok) throw new Error(await response.text());
                 const allOrders = await response.json();
 
@@ -351,9 +348,7 @@
 
             if (isHidden) {
                 try {
-                    const response = await fetch(`${SUPABASE_URL}/rest/v1/pallet_orders?order_id=eq.${orderId}&order=id.asc`, {
-                        headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
-                    });
+                    const response = await wmsFetch(`/pallet_orders?order_id=eq.${orderId}&order=id.asc`);
                     if (!response.ok) throw new Error("撈取關聯棧板失敗");
                     const childPallets = await response.json();
 
@@ -460,7 +455,6 @@
             // 🎯【安全防線修正】：導入數字 ID 與字串工號的雙重防護驗證，徹底防呆
             const checkStatus = pInfo.status || '待撿貨';
             const dbPickerId = pInfo.picker_id ? String(pInfo.picker_id).trim() : '';
-            const myIdStr = currentPickerId ? String(currentPickerId).trim() : '';
             const myTableIdStr = CURRENT_USER_TABLE_ID ? String(CURRENT_USER_TABLE_ID).trim() : '';
             
             // 💡 只有當「既不等於我的數字 ID」而且「也不等於我的工號字串」時，才判定為別人的工作
@@ -485,16 +479,14 @@
 
             // 同步更新本地端記憶體快取
             pInfo.status = "撿貨中";
-            pInfo.picker_id = myIdStr; 
+            pInfo.picker_id = numericPickerId; // Auth 遷移：以已驗證 profile 的數字 id 為準
             pInfo.start_time = nowISO;
 
             try {
                 console.log(`正在更新主表格 pallet_orders ID: ${palletId}, 寫入的數字 ID: ${numericPickerId}`);
-                const syncResponse = await fetch(`${SUPABASE_URL}/rest/v1/pallet_orders?id=eq.${palletId}`, {
+                const syncResponse = await wmsFetch(`/pallet_orders?id=eq.${palletId}`, {
                     method: "PATCH",
                     headers: {
-                        "apikey": SUPABASE_KEY,
-                        "Authorization": `Bearer ${SUPABASE_KEY}`,
                         "Content-Type": "application/json"
                     },
                     body: JSON.stringify({
@@ -530,9 +522,7 @@
             if (loader) loader.classList.remove("hidden");
 
             try {
-                const response = await fetch(`${SUPABASE_URL}/rest/v1/pallet_items?order_pallet_id=eq.${palletId}&select=*`, {
-                    headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
-                });
+                const response = await wmsFetch(`/pallet_items?order_pallet_id=eq.${palletId}&select=*`);
                 if (!response.ok) throw new Error("物料明細撈取失敗");
                 const rawItems = await response.json();
 
@@ -651,11 +641,9 @@
             btnSave.innerHTML = `<i class="fa-solid fa-spinner animate-spin"></i>`;
 
             try {
-                const response = await fetch(`${SUPABASE_URL}/rest/v1/pallet_items?id=eq.${itemId}`, {
+                const response = await wmsFetch(`/pallet_items?id=eq.${itemId}`, {
                     method: "PATCH",
                     headers: {
-                        "apikey": SUPABASE_KEY,
-                        "Authorization": `Bearer ${SUPABASE_KEY}`,
                         "Content-Type": "application/json"
                     },
                     body: JSON.stringify({ exp_date: selectedDate })
@@ -726,9 +714,9 @@
             const pInfo = activePalletObject;
             if (pInfo && pInfo.status !== "撿貨中") {
                 const nowISO = new Date().toISOString();
-                const startRes = await fetch(`${SUPABASE_URL}/rest/v1/pallet_orders?id=eq.${currentPalletId}`, {
+                const startRes = await wmsFetch(`/pallet_orders?id=eq.${currentPalletId}`, {
                     method: "PATCH",
-                    headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ start_time: nowISO, picker_id: currentPickerTableId, status: "撿貨中" })
                 });
                 if (!startRes.ok) {
@@ -743,9 +731,9 @@
             const prevStatus = item.status;
             const newQty = prevQty + 1;
             const nextItemStatus = newQty === targetPcs ? "已完成" : "撿貨中";
-            const itemRes = await fetch(`${SUPABASE_URL}/rest/v1/pallet_items?id=eq.${item.id}`, {
+            const itemRes = await wmsFetch(`/pallet_items?id=eq.${item.id}`, {
                 method: "PATCH",
-                headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ qty_picked_pcs: newQty, status: nextItemStatus })
             });
             if (!itemRes.ok) {
@@ -792,22 +780,20 @@
             if (!isAllDone || !currentPalletId) return;
             const nowISO = new Date().toISOString();
             try {
-                const closeRes = await fetch(`${SUPABASE_URL}/rest/v1/pallet_orders?id=eq.${currentPalletId}`, {
+                const closeRes = await wmsFetch(`/pallet_orders?id=eq.${currentPalletId}`, {
                     method: "PATCH",
-                    headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ end_time: nowISO, status: "已完成" })
                 });
                 if (!closeRes.ok) throw new Error(`棧板結案寫入失敗（HTTP ${closeRes.status}）`);
                 if (activePalletObject && activePalletObject.order_id) {
-                    const checkPalletsRes = await fetch(`${SUPABASE_URL}/rest/v1/pallet_orders?order_id=eq.${activePalletObject.order_id}`, {
-                        headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
-                    });
+                    const checkPalletsRes = await wmsFetch(`/pallet_orders?order_id=eq.${activePalletObject.order_id}`);
                     if (!checkPalletsRes.ok) throw new Error(`查詢訂單棧板失敗（HTTP ${checkPalletsRes.status}）`);
                     const allPalletsOfThisOrder = await checkPalletsRes.json();
                     const totalCompletedCount = allPalletsOfThisOrder.filter(p => p.status === "已完成").length;
-                    const orderRes = await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${activePalletObject.order_id}`, {
+                    const orderRes = await wmsFetch(`/orders?id=eq.${activePalletObject.order_id}`, {
                         method: "PATCH",
-                        headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+                        headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ pallets_picked: totalCompletedCount })
                     });
                     if (!orderRes.ok) throw new Error(`更新訂單進度失敗（HTTP ${orderRes.status}）`);
@@ -954,8 +940,8 @@
         // 空白處點擊防呆
 
 // 🎯 終極融合：全網頁只保留這一個 DOMContentLoaded 監聽器，絕不允許變數被洗掉
-        document.addEventListener("DOMContentLoaded", () => {
-            const urlParams = new URLSearchParams(window.location.search);
+        document.addEventListener("DOMContentLoaded", async () => {
+            await requireAuth();
             // P0-21 (2026-12-10): 撿貨人身分只取自已驗證的登入 session，
             // 不再讀網址參數、不再預設為 1；無有效 session ID 即拒絕開始撿貨。
             if (CURRENT_USER_TABLE_ID) {
@@ -1008,6 +994,14 @@
 
 
 
+// ---- Auth 遷移：將 inline onclick 需要的函式掛到全域 ----
+window.logout = logout;
+window.loadOrders = loadOrders;
+window.toggleOrderGroup = toggleOrderGroup;
+window.backToOrders = backToOrders;
+window.toggleCameraScanner = toggleCameraScanner;
+window.updateExpiry = updateExpiry;
+window.addPickCount = addPickCount;
 </script>
 </body>
 </html>

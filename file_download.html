@@ -7,6 +7,8 @@
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="supabase-config.js"></script>
+    <script type="module" src="auth-guard.js"></script>
 </head>
 <body class="bg-slate-900 text-slate-100 font-sans antialiased min-h-screen p-4 md:p-8 flex items-center justify-center">
     <script>
@@ -110,18 +112,18 @@
         <p class="text-center text-[11px] text-slate-600 font-mono">Secure Document Distribution Network | © 2026 WMS Control.</p>
     </div>
 
-    <script>
+    <script type="module">
+        import { wmsFetch, requireAuth } from "./auth-guard.js";
         // 🌟 請在此處設定您的 GitHub 帳號與專案儲存庫名稱 🌟
         const GITHUB_OWNER = "sunright28"; 
         const GITHUB_REPO = "wms";   
 
-        const SUPABASE_URL = "https://mmqvewwmpzutyzrovnkp.supabase.co";
-        const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1tcXZld3dtcHp1dHl6cm92bmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAyOTE0OTYsImV4cCI6MjA5NTg2NzQ5Nn0.taGVo2jp3Z5BQ0jmZiC0j-Yn5oVryFbHiopHst8NK14";
 
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
 
         document.addEventListener("DOMContentLoaded", async () => {
+            await requireAuth();
             // 顯示使用者名稱與職稱
             currentRole === 'admin' 
             ? document.getElementById("user-display").innerText = `${currentOperator} (系統管理員)` 
@@ -178,12 +180,7 @@
             statusText.className = "text-[11px] text-yellow-400 font-mono mt-0.5 truncate";
 
             try {
-                const response = await fetch(`${SUPABASE_URL}/rest/v1/products?select=*`, {
-                    headers: {
-                        "apikey": SUPABASE_KEY,
-                        "Authorization": `Bearer ${SUPABASE_KEY}`
-                    }
-                });
+                const response = await wmsFetch(`/products?select=*`);
 
                 if (!response.ok) throw new Error("資料庫連線回應異常");
                 const rawData = await response.json();
@@ -234,6 +231,8 @@
                 btn.disabled = false;
             }
         }
-    </script>
+    // ---- Auth 遷移：將 inline onclick 需要的函式掛到全域 ----
+window.downloadSupabaseProducts = downloadSupabaseProducts;
+</script>
 </body>
 </html>

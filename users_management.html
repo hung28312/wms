@@ -10,6 +10,8 @@
         /* 行動端手勢與點擊優化 */
         body { -webkit-tap-highlight-color: transparent; }
     </style>
+    <script src="supabase-config.js"></script>
+    <script type="module" src="auth-guard.js"></script>
 </head>
 <body class="bg-slate-900 text-slate-100 font-sans antialiased min-h-screen p-4 md:p-8">
         <script>
@@ -112,7 +114,7 @@
                 </div>
                 <div>
                     <h3 id="modal-title" class="text-sm font-black tracking-wider text-white">人員配置變更</h3>
-                    <p class="text-[10px] text-slate-400">密碼仍以明文儲存於資料庫（P0-2 未完成：待改雜湊儲存），本頁僅管理員可見</p>
+                    <p class="text-[10px] text-slate-400">密碼由 Supabase Auth 雜湊管理，本頁只維護人員檔案（工號、姓名、角色、在職狀態、Auth 連結），不設定密碼</p>
                 </div>
             </div>
 
@@ -128,8 +130,9 @@
                     <input type="text" id="input-display-name" placeholder="例: 王小明" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500 transition-colors">
                 </div>
                 <div>
-                    <label class="block font-bold text-slate-400 mb-1">安全系統密碼 (Password)</label>
-                    <input type="password" id="input-password" placeholder="新增時必填；編輯時留空表示不變更密碼" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500 transition-colors">
+                    <label class="block font-bold text-slate-400 mb-1">Auth 使用者 UUID (auth_user_id)</label>
+                    <input type="text" id="input-auth-user-id" placeholder="例: 3f8a…（從 Supabase Dashboard 複製的 User UID）" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-indigo-500 transition-colors">
+                    <p class="text-[10px] text-amber-400/90 mt-1 leading-relaxed">⚠️ 新增前，管理員須先到 Supabase Dashboard → Authentication → Add user 建立 Auth 帳號（Email：工號 + @wms.local），再把該帳號的 User UID 貼到這裡。密碼由 Auth 管理，本頁不再設定或儲存密碼。</p>
                 </div>
                 <div>
                     <label class="block font-bold text-slate-400 mb-1">功能群組權限 (System Role)</label>
@@ -167,19 +170,17 @@
         </div>
     </div>
 
-    <script>
-        const SUPABASE_URL = "https://mmqvewwmpzutyzrovnkp.supabase.co";
-        const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1tcXZld3dtcHp1dHl6cm92bmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAyOTE0OTYsImV4cCI6MjA5NTg2NzQ5Nn0.taGVo2jp3Z5BQ0jmZiC0j-Yn5oVryFbHiopHst8NK14";
+        <script type="module">
+        import { wmsFetch, requireAuth, requireRole } from "./auth-guard.js";
 
-        const urlParams = new URLSearchParams(window.location.search);
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
 
         let allUsersCache = [];
 
-        // P0-5 (2026-12-10): 客戶端管理員門檻，僅為過渡措施。
+        // 客戶端管理員門檻，僅為過渡措施。
         // 注意：這只能擋住正常點按，無法擋住直接呼叫 API 的人；
-        // 真正的管制必須靠伺服器端 RLS（仍待修）。
+        // 真正的管制靠伺服器端 RLS（users 寫入只限 admin）。
         function requireAdmin(actionName) {
             if (String(CURRENT_USER_ROLE || "").trim().toLowerCase() !== "admin") {
                 alert("🚨 權限不足：只有系統管理員可以" + (actionName || "執行此操作") + "！");
@@ -188,8 +189,12 @@
             return true;
         }
 
-        document.addEventListener("DOMContentLoaded", () => {
-            document.getElementById("user-display").innerText = 
+        document.addEventListener("DOMContentLoaded", async () => {
+            // Auth 遷移：本頁只限 admin；無 Auth session 或角色不符時導回首頁。
+            await requireAuth();
+            await requireRole(["admin"]);
+
+            document.getElementById("user-display").innerText =
                 (currentRole === 'admin') ? `${currentOperator} (系統管理員)` : currentOperator;
 
             fetchAllUsers();
@@ -202,18 +207,17 @@
             return "在職"; // 預設為在職 (true, null, undefined)
         }
 
-        // 📥 自 Supabase 獲取所有使用者名單
+        // 📥 自 Supabase 獲取所有使用者名單（以登入者 session token 呼叫；
+        // 只取 id、username、display_name、role、active、auth_user_id、created_at，絕不取 password）
         async function fetchAllUsers() {
             const grid = document.getElementById("users-grid");
             const loader = document.getElementById("loader-status");
             loader.classList.remove("hidden");
 
             try {
-                const res = await fetch(`${SUPABASE_URL}/rest/v1/users?select=id,username,display_name,role,active,created_at&order=username.asc`, {
-                    headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
-                });
+                const res = await wmsFetch("/users?select=id,username,display_name,role,active,auth_user_id,created_at&order=username.asc");
                 if(!res.ok) throw new Error("遠端安全網路連線中斷");
-                
+
                 allUsersCache = await res.json();
                 renderUsersList(allUsersCache);
 
@@ -237,7 +241,7 @@
             usersArray.forEach(user => {
                 let roleBadgeColor = "bg-slate-900 text-slate-400 border-slate-800";
                 let roleIcon = '<i class="fa-solid fa-user text-slate-500"></i>';
-                
+
                 if (user.role === 'admin') {
                     roleBadgeColor = "bg-red-500/10 text-red-400 border-red-500/20";
                     roleIcon = '<i class="fa-solid fa-user-shield text-red-400"></i>';
@@ -265,7 +269,7 @@
 
                 const card = document.createElement("div");
                 card.className = `bg-slate-800/60 rounded-2xl border ${statusStr === '離職' ? 'border-slate-800' : 'border-slate-700/50'} p-4 hover:border-slate-600 transition-all shadow-md flex flex-col justify-between gap-4 ${cardOpacity}`;
-                
+
                 card.innerHTML = `
                     <div class="space-y-3">
                         <div class="flex justify-between items-start gap-2">
@@ -290,7 +294,7 @@
 
                         <div class="bg-slate-900/60 rounded-xl p-2.5 border border-slate-800/80 font-mono text-[11px] space-y-1">
                             <div class="flex justify-between"><span class="text-slate-500">在職狀態:</span><span class="${statusStr === '在職' ? 'text-emerald-400' : statusStr === '留職' ? 'text-amber-400' : 'text-slate-400'} font-bold">${statusStr}</span></div>
-                            <div class="flex justify-between"><span class="text-slate-500">安全系統密碼:</span><span class="text-slate-400 font-bold">已設定（不顯示）</span></div>
+                            <div class="flex justify-between"><span class="text-slate-500">Auth 使用者 UUID:</span><span class="text-slate-400 font-bold">${user.auth_user_id ? user.auth_user_id.slice(0, 8) + '…' : '未連結'}</span></div>
                             <div class="flex justify-between"><span class="text-slate-500">資料列唯一碼:</span><span class="text-slate-600 text-[10px]">ID-${user.id}</span></div>
                             <div class="flex justify-between"><span class="text-slate-500">帳號配置日期:</span><span class="text-slate-400">${formatDate(user.created_at)}</span></div>
                         </div>
@@ -318,7 +322,7 @@
             }
             const filtered = allUsersCache.filter(u => {
                 const statusStr = normalizeStatus(u.active);
-                return String(u.username).toLowerCase().includes(query) || 
+                return String(u.username).toLowerCase().includes(query) ||
                        String(u.display_name).toLowerCase().includes(query) ||
                        String(u.role).toLowerCase().includes(query) ||
                        statusStr.toLowerCase().includes(query);
@@ -334,15 +338,15 @@
             document.getElementById("input-username").value = "";
             document.getElementById("input-username").disabled = false;
             document.getElementById("input-display-name").value = "";
-            document.getElementById("input-password").value = "";
+            document.getElementById("input-auth-user-id").value = "";
             document.getElementById("input-role").value = "user";
-            
+
             // 預設選擇「在職」
             setRadioValue("input-active-status", "在職");
-            
+
             document.getElementById("modal-icon-container").className = "w-9 h-9 rounded-xl bg-indigo-600/20 text-indigo-400 flex items-center justify-center text-base shadow-inner";
             document.getElementById("modal-icon-container").innerHTML = `<i class="fa-solid fa-user-plus"></i>`;
-            
+
             document.getElementById("user-modal").classList.remove("hidden");
         }
 
@@ -353,9 +357,9 @@
             document.getElementById("input-username").value = userObj.username;
             document.getElementById("input-username").disabled = true; // 主鍵索引不允許修改
             document.getElementById("input-display-name").value = userObj.display_name || "";
-            document.getElementById("input-password").value = ""; // P0-2: 編輯時不帶出密碼，留空表示不變更
+            document.getElementById("input-auth-user-id").value = userObj.auth_user_id || "";
             document.getElementById("input-role").value = userObj.role || "user";
-            
+
             // 設定 Radio 選取對應的狀態 (在職 / 留職 / 離職)
             const currentStatus = normalizeStatus(userObj.active);
             setRadioValue("input-active-status", currentStatus);
@@ -390,23 +394,36 @@
         }
 
         // 📤 表單驗證與雲端提交 (INSERT / PATCH)
+        // Auth 遷移：本頁只寫 profile 欄位（username、display_name、role、active、
+        // auth_user_id），不再傳送或儲存密碼；密碼由 Supabase Auth 管理。
         async function submitUserForm() {
             if (!requireAdmin("新增或修改帳號")) return;
             const targetId = document.getElementById("target-id").value;
             const username = document.getElementById("input-username").value.trim();
             const displayName = document.getElementById("input-display-name").value.trim();
-            const password = document.getElementById("input-password").value.trim();
+            const authUserId = document.getElementById("input-auth-user-id").value.trim();
             const role = document.getElementById("input-role").value;
             const activeStatus = getRadioValue("input-active-status"); // 🌟 取得 Radio 選取的字串值 ("在職" | "留職" | "離職")
             const btnSubmit = document.getElementById("btn-modal-submit");
 
-            const isEdit = (targetId !== ""); // P0-2: 提前定義，供密碼必填判斷使用
-            if(!username || !displayName || (!isEdit && !password)) {
-                alert("🚨 欄位阻擋：工號、姓名為必填；新增帳號時密碼亦為必填，不可留空！");
+            const isEdit = (targetId !== "");
+            if(!username || !displayName) {
+                alert("🚨 欄位阻擋：工號、姓名為必填，不可留空！");
                 return;
             }
 
-            
+            // Auth 使用者 UUID 格式檢查；新增時必填（須先在 Dashboard 建好 Auth 帳號），
+            // 編輯時留空表示不更動既有連結。
+            const uuidRe = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+            if (!isEdit && !authUserId) {
+                alert("🚨 新增帳號時，Auth 使用者 UUID 為必填！\n請先到 Supabase Dashboard → Authentication → Add user 建立 Auth 帳號（Email：工號 + @wms.local），再把該帳號的 User UID 貼上。");
+                return;
+            }
+            if (authUserId && !uuidRe.test(authUserId)) {
+                alert("🚨 Auth 使用者 UUID 格式不正確，請貼上完整的 UUID。");
+                return;
+            }
+
             // 阻擋惡意修改本尊或測試管理帳號的機制
             if (isEdit && (username === "120404" || username === "admin") && role !== "admin") {
                 alert("🚨 資安防禦：禁止調降核心系統測試管理員的 [admin] 權限職等！");
@@ -419,29 +436,26 @@
             try {
                 const payload = {
                     display_name: displayName,
-                    // P0-2: 編輯時留空即不帶 password，保留原密碼；新增時必填。
                     role: role,
                     active: activeStatus // 🌟 寫入 / 更新 active varchar 欄位
                 };
-                if (password) payload.password = password; // P0-2: 有填才帶密碼；編輯留空即保留原密碼
+                if (authUserId) payload.auth_user_id = authUserId;
 
-                let url = `${SUPABASE_URL}/rest/v1/users`;
+                let path = "/users";
                 let method = "POST";
                 let headers = {
-                    "apikey": SUPABASE_KEY,
-                    "Authorization": `Bearer ${SUPABASE_KEY}`,
                     "Content-Type": "application/json",
                     "Prefer": "return=minimal"
                 };
 
                 if (isEdit) {
                     method = "PATCH";
-                    url = `${url}?id=eq.${targetId}`;
+                    path = `/users?id=eq.${targetId}`;
                 } else {
                     payload.username = username;
                 }
 
-                const res = await fetch(url, { method: method, headers: headers, body: JSON.stringify(payload) });
+                const res = await wmsFetch(path, { method: method, headers: headers, body: JSON.stringify(payload) });
                 if(!res.ok) {
                     const errText = await res.text();
                     if(errText.includes("duplicate key")) {
@@ -450,7 +464,7 @@
                     throw new Error(errText);
                 }
 
-                alert(isEdit ? `🎉 成功更新人員：[ ${displayName} ] 的最新資料！` : `🎉 成功新增同仁權限帳號：[ ${displayName} ]！`);
+                alert(isEdit ? `🎉 成功更新人員：[ ${displayName} ] 的最新資料！` : `🎉 成功新增同仁權限帳號：[ ${displayName} ]！\n請確認該 Auth 帳號已在 Supabase Dashboard 建立完成，否則此人仍無法登入。`);
                 closeUserModal();
                 fetchAllUsers();
 
@@ -473,15 +487,11 @@
             if(!confirm(`🚨 組織重組最高警告！\n\n確定要永久刪除同仁 [ ${displayName} ] 嗎？\n這將導致該帳號獨立記錄被抹除！`)) return;
 
             try {
-                const url = `${SUPABASE_URL}/rest/v1/users?id=eq.${id}`;
-                const res = await fetch(url, {
-                    method: "DELETE",
-                    headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
-                });
+                const res = await wmsFetch(`/users?id=eq.${id}`, { method: "DELETE" });
 
                 if (!res.ok) throw new Error(await res.text());
 
-                alert(`🗑️ 帳號抹除成功！人員 [ ${displayName} ] 已自系統中移除。`);
+                alert(`🗑️ 帳號抹除成功！人員 [ ${displayName} ] 已自系統中移除。\n⚠️ 請另外到 Supabase Dashboard → Authentication 刪除對應的 Auth 使用者，否則該 Auth 帳號仍存在（登入時會因找不到人員檔案而被拒絕）。`);
                 fetchAllUsers();
             } catch (err) {
                 alert(`刪除失敗！該人員目前可能已被綁定於特定的現存棧板出貨單據中 (系統 picker_id 外鍵安全關聯保護中)：\n${err.message}`);
@@ -498,6 +508,14 @@
                 return "-";
             }
         }
+
+        // ---- Auth 遷移：將 inline onclick 需要的函式掛到全域 ----
+        window.openAddModal = openAddModal;
+        window.openEditModal = openEditModal;
+        window.closeUserModal = closeUserModal;
+        window.submitUserForm = submitUserForm;
+        window.deleteUser = deleteUser;
+        window.filterUsers = filterUsers;
     </script>
 </body>
 </html>

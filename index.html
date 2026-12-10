@@ -6,6 +6,8 @@
     <title>WMS 倉儲管理系統</title>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="supabase-config.js"></script>
+    <script type="module" src="auth-guard.js"></script>
 </head>
 <body class="bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex items-center justify-center p-4">
 
@@ -62,265 +64,273 @@
         <p class="text-center text-[11px] text-slate-500 font-mono">Secure Role-Based Routing | © 2026 WMS Control.</p>
     </div>
 
-    <script>
-        const SUPABASE_URL = "https://mmqvewwmpzutyzrovnkp.supabase.co";
-        const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1tcXZld3dtcHp1dHl6cm92bmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAyOTE0OTYsImV4cCI6MjA5NTg2NzQ5Nn0.taGVo2jp3Z5BQ0jmZiC0j-Yn5oVryFbHiopHst8NK14";
+    <script type="module">
+import { supabase, getProfile, signOut} from "./auth-guard.js";
 
-        // 1. 初始化檢查
-        document.addEventListener("DOMContentLoaded", () => {
-            const cachedUser = sessionStorage.getItem("currentUser");
-            if (cachedUser) {
-                try {
-                    const userObj = JSON.parse(cachedUser);
-                    renderMenuByRole(userObj);
-                    return;
-                } catch(e) {
-                    sessionStorage.removeItem("currentUser");
-                }
-            }
-            clearInputsAndShowLogin();
-        });
+// 1. 初始化檢查：只信任有效的 Supabase Auth session，
+// 再用 getProfile 載入人員檔案；無 session 或無 profile 時顯示登入畫面。
+document.addEventListener("DOMContentLoaded", async () => {
+const { data: { session}} = await supabase.auth.getSession();
+if (session) {
+const profile = await getProfile();
+if (profile && profile.active!== "離職" && profile.active!== "留職" && profile.active!== false) {
+const sessionUser = {
+id: profile.id,
+username: profile.username,
+display_name: profile.display_name || profile.username,
+role: profile.role? profile.role.trim().toLowerCase(): "user",
+active: profile.active || "在職"
+};
+sessionStorage.setItem("currentUser", JSON.stringify(sessionUser));
+renderMenuByRole(sessionUser);
+return;
+}
+await signOut();
+}
+clearInputsAndShowLogin();
+});
 
-        // 2. 徹底登出（唯一全域定義，徹底防蓋台）
-        function handleLogout() {
-            sessionStorage.removeItem("currentUser");
-            sessionStorage.clear();
-            localStorage.removeItem("currentUser"); // 預防性一同清除舊載體
+// 2. 徹底登出：呼叫 Supabase Auth 登出並清除本機登入資料。
+async function handleLogout() {
+await signOut();
+clearInputsAndShowLogin();
 
-            clearInputsAndShowLogin();
-            
-            // 重新整理網頁，徹底洗乾淨所有 JavaScript 記憶體變數
-            window.location.reload();
-        }
+// 重新整理網頁，徹底洗乾淨所有 JavaScript 記憶體變數
+window.location.reload();
+}
+window.handleLogout = handleLogout;
 
-        // 輔助更新畫面 UI 狀態
-        function clearInputsAndShowLogin() {
-            document.getElementById("auth-id").value = "";
-            document.getElementById("auth-pass").value = "";
-            document.getElementById("system-subtitle").innerText = "請先登入系統以載入您的作業權限";
-            document.getElementById("menu-section").classList.add("hidden");
-            document.getElementById("login-section").classList.remove("hidden");
-        }
+// 輔助更新畫面 UI 狀態
+function clearInputsAndShowLogin() {
+document.getElementById("auth-id").value = "";
+document.getElementById("auth-pass").value = "";
+document.getElementById("system-subtitle").innerText = "請先登入系統以載入您的作業權限";
+document.getElementById("menu-section").classList.add("hidden");
+document.getElementById("login-section").classList.remove("hidden");
+}
 
-        // 3. 登入驗證
-        async function submitAuth() {
-            const userId = document.getElementById("auth-id").value.trim();
-            const userPass = document.getElementById("auth-pass").value.trim();
-            const btnSubmit = document.getElementById("btn-auth-submit");
+// 3. 登入驗證（Supabase Auth）
+async function submitAuth() {
+const userId = document.getElementById("auth-id").value.trim();
+const userPass = document.getElementById("auth-pass").value.trim();
+const btnSubmit = document.getElementById("btn-auth-submit");
 
-            if (!userId || !userPass) {
-                alert("請填寫工號與密碼");
-                return;
-            }
+if (!userId ||!userPass) {
+alert("請填寫工號與密碼");
+return;
+}
 
-            // P0-1 (2026-12-10): 離線測試後門已移除。登入一律須經資料庫驗證，
-            // 不再有不查資料庫即可取得管理員身分的分支。
-            // 仍待修：改用 Supabase Auth + 雜湊密碼，此處仍為明文比對（見未修事項）。
-            btnSubmit.disabled = true;
-            btnSubmit.innerHTML = `<i class="fa-solid fa-spinner animate-spin"></i> 驗證中...`;
+// Auth 遷移（2026-12-10）：登入信箱慣例為 TRIM(工號) + '@wms.local'，
+// 密碼由 Supabase Auth 雜湊驗證；不再查詢 public.users、比對明文密碼。
+btnSubmit.disabled = true;
+btnSubmit.innerHTML = `<i class="fa-solid fa-spinner animate-spin"></i> 驗證中...`;
 
-            try {
-                const res = await fetch(`${SUPABASE_URL}/rest/v1/users?username=eq.${encodeURIComponent(userId)}&select=*`, {
-                    headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
-                });
-                
-                if (!res.ok) throw new Error("與資料庫連線失敗");
-                const users = await res.json();
+try {
+const email = `${userId}@wms.local`;
+const { data, error} = await supabase.auth.signInWithPassword({ email, password: userPass});
 
-                if (users.length > 0 && String(users[0].password) === String(userPass)) {
-                    const matchedUser = users[0];
-                    
-                    // 檢查 active 在職狀態 (相容 Varchar、Boolean 及 Null)
-                    const statusStr = matchedUser.active;
-                    if (statusStr === "離職" || statusStr === "留職" || statusStr === false) {
-                        const stateText = (statusStr === "留職") ? "留職停薪" : "已離職";
-                        alert(`🚫 權限阻擋：帳號 [ ${matchedUser.display_name || userId} ] 目前狀態為「${stateText}」，無法存取系統！`);
-                        return; // 阻擋進入第 4 階段
-                    }
+if (error ||!data.session) {
+alert("❌ 工號或密碼錯誤，請重新確認！");
+return;
+}
 
-                    let userRole = matchedUser.role ? matchedUser.role.trim().toLowerCase() : "user";
-                    
-                    const sessionUser = { 
-                        id: matchedUser.id,           // 帶出資料庫流水號數字 ID
-                        username: matchedUser.username, 
-                        display_name: matchedUser.display_name || matchedUser.username, 
-                        role: userRole,
-                        active: matchedUser.active || "在職"
-                    };
+const profile = await getProfile();
+if (!profile) {
+await supabase.auth.signOut();
+alert("❌ 此帳號尚未建立人員檔案，請聯絡系統管理員！");
+return;
+}
 
-                    sessionStorage.setItem("currentUser", JSON.stringify(sessionUser));
-                    renderMenuByRole(sessionUser);
-                } else {
-                    alert("❌ 工號或密碼錯誤，請重新確認！");
-                }
+// 檢查 active 在職狀態
+const statusStr = profile.active;
+if (statusStr === "離職" || statusStr === "留職" || statusStr === false) {
+await supabase.auth.signOut();
+const stateText = (statusStr === "留職")? "留職停薪": "已離職";
+alert(`🚫 權限阻擋：帳號 [ ${profile.display_name || userId}] 目前狀態為「${stateText}」，無法存取系統！`);
+return;
+}
 
-            } catch (err) {
-                alert(`連線技術錯誤: ${err.message}`);
-            } finally {
-                btnSubmit.disabled = false;
-                btnSubmit.innerHTML = "登入系統";
-            }
-        }
+const sessionUser = {
+id: profile.id, // 帶出資料庫流水號數字 ID
+username: profile.username,
+display_name: profile.display_name || profile.username,
+role: profile.role? profile.role.trim().toLowerCase(): "user",
+active: profile.active || "在職"
+};
 
-        // 4. 動態權限選單渲染
-        function renderMenuByRole(userObject) {
-            const role = userObject.role;
-            const container = document.getElementById("dynamic-buttons");
-            container.innerHTML = ""; 
+// 只存 profile（id、username、display_name、role、active），絕不存密碼。
+sessionStorage.setItem("currentUser", JSON.stringify(sessionUser));
+renderMenuByRole(sessionUser);
 
-            const menuItems = [
-                {
-                    id: 'picking',
-                    allowedRoles: ['admin', 'user'],
-                    html: `
-                        <a href="pda_picking.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-blue-500/50 hover:shadow-blue-900/20 transition-all duration-200 group block">
-                            <div class="bg-blue-500/10 text-blue-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
-                                <i class="fa-solid fa-barcode text-xl"></i>
-                            </div>
-                            <div class="flex-1">
-                                <h2 class="text-base font-bold text-slate-200 group-hover:text-blue-400 transition-colors">撿貨作業</h2>
-                                <p class="text-xs text-slate-400 mt-0.5">現場 PDA / PAD 刷碼、效期確認及棧板點收</p>
-                            </div>
-                            <div class="text-slate-500 group-hover:text-blue-400 transition-colors">
-                                <i class="fa-solid fa-chevron-right text-sm"></i>
-                            </div>
-                        </a>`
-                },
-                {
-                    id: 'admin_dashboard',
-                    allowedRoles: ['admin', 'supervisor'],
-                    html: `
-                        <a href="order_dashboard.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-indigo-500/50 hover:shadow-indigo-900/20 transition-all duration-200 group block">
-                            <div class="bg-indigo-500/10 text-indigo-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
-                                <i class="fa-solid fa-sliders text-xl"></i>
-                            </div>
-                            <div class="flex-1">
-                                <h2 class="text-base font-bold text-slate-200 group-hover:text-indigo-400 transition-colors">訂單管理 (後台)</h2>
-                                <p class="text-xs text-slate-400 mt-0.5">進度重置、訂單管理與出貨排程分配</p>
-                            </div>
-                            <div class="text-slate-500 group-hover:text-indigo-400 transition-colors">
-                                <i class="fa-solid fa-chevron-right text-sm"></i>
-                            </div>
-                        </a>`
-                },
-                {
-                    id: 'users_management',
-                    allowedRoles: ['admin'],
-                    html: `
-                        <a href="users_management.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-emerald-500/50 hover:shadow-emerald-900/20 transition-all duration-200 group block">
-                            <div class="bg-emerald-500/10 text-emerald-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
-                                <i class="fa-solid fa-users-gear"></i>
-                            </div>
-                            <div class="flex-1">
-                                <h2 class="text-base font-bold text-slate-200 group-hover:text-emerald-400 transition-colors">人員權限管理</h2>
-                                <p class="text-xs text-slate-400 mt-0.5">系統人員工號開通、密碼強制重設與職責調整</p>
-                            </div>
-                            <div class="text-slate-500 group-hover:text-emerald-400 transition-colors">
-                                <i class="fa-solid fa-chevron-right text-sm"></i>
-                            </div>
-                        </a>`
-                },
-                {
-                    id: 'products',
-                    allowedRoles: ['admin', 'supervisor'],
-                    html: `
-                        <a href="products_management.html?username=${encodeURIComponent(userObject.display_name)}&role=${encodeURIComponent(userObject.role)}" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-emerald-500/50 hover:shadow-emerald-900/20 transition-all duration-200 group block">
-                            <div class="bg-emerald-500/10 text-emerald-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
-                                <i class="fa-solid fa-boxes-packing text-xl"></i>
-                            </div>
-                            <div class="flex-1">
-                                <h2 class="text-base font-bold text-slate-200 group-hover:text-emerald-400 transition-colors">產品主檔維護</h2>
-                                <p class="text-xs text-slate-400 mt-0.5">長寬高、才積、入數及毛重等基礎參數變更</p>
-                            </div>
-                            <div class="text-slate-500 group-hover:text-emerald-400 transition-colors">
-                                <i class="fa-solid fa-chevron-right text-sm"></i>
-                            </div>
-                        </a>`
-                },
-                {
-                    id: 'product_audit_logs',
-                    allowedRoles: ['admin'],
-                    html: `
-                        <a href="product_audit_logs.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-purple-500/50 hover:shadow-purple-900/20 transition-all duration-200 group block">
-                            <div class="bg-purple-500/10 text-purple-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
-                                <i class="fa-solid fa-clock-rotate-left text-xl"></i>
-                            </div>
-                            <div class="flex-1">
-                                <h2 class="text-base font-bold text-slate-200 group-hover:text-purple-400 transition-colors">產品主檔變更履歷</h2>
-                                <p class="text-xs text-slate-400 mt-0.5">產品主檔歷史修改記錄、變更前後差異查詢</p>
-                            </div>
-                            <div class="text-slate-500 group-hover:text-purple-400 transition-colors">
-                                <i class="fa-solid fa-chevron-right text-sm"></i>
-                            </div>
-                        </a>`
-                },
-                {
-                    id: 'download',
-                    allowedRoles: ['admin', 'supervisor'],
-                    html: `
-                        <a href="file_download.html?username=${encodeURIComponent(userObject.display_name)}&role=${encodeURIComponent(userObject.role)}" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-cyan-500/50 hover:shadow-cyan-900/20 transition-all duration-200 group block">
-                            <div class="bg-cyan-500/10 text-cyan-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
-                                <i class="fa-solid fa-cloud-arrow-down text-xl"></i>
-                            </div>
-                            <div class="flex-1">
-                                <h2 class="text-base font-bold text-slate-200 group-hover:text-cyan-400 transition-colors">檔案下載專區</h2>
-                                <p class="text-xs text-slate-400 mt-0.5">相關報表與核心營運文件下載</p>
-                            </div>
-                            <div class="text-slate-500 group-hover:text-cyan-400 transition-colors">
-                                <i class="fa-solid fa-chevron-right text-sm"></i>
-                            </div>
-                        </a>`
-                }
-            ];
+} catch (err) {
+alert(`連線技術錯誤: ${err.message}`);
+} finally {
+btnSubmit.disabled = false;
+btnSubmit.innerHTML = "登入系統";
+}
+}
+window.submitAuth = submitAuth;
 
-            menuItems.forEach(item => {
-                if (item.allowedRoles.includes(role)) {
-                    container.insertAdjacentHTML('beforeend', item.html);
-                }
-            });
+// 4. 動態權限選單渲染（與改版前相同；連結不再帶 username / role 網址參數，
+// 子頁一律以登入 session 的 Auth profile 判斷身分）
+function renderMenuByRole(userObject) {
+const role = userObject.role;
+const container = document.getElementById("dynamic-buttons");
+container.innerHTML = "";
 
-            document.getElementById("link-change-password").href = `change_password.html?picker_id=${encodeURIComponent(userObject.username)}`;
-            document.getElementById("user-display-name").innerText = userObject.display_name;
+const menuItems = [
+{
+id: 'picking',
+allowedRoles: ['admin', 'user'],
+html: `
+<a href="pda_picking.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-blue-500/50 hover:shadow-blue-900/20 transition-all duration-200 group block">
+<div class="bg-blue-500/10 text-blue-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
+<i class="fa-solid fa-barcode text-xl"></i>
+</div>
+<div class="flex-1">
+<h2 class="text-base font-bold text-slate-200 group-hover:text-blue-400 transition-colors">撿貨作業</h2>
+<p class="text-xs text-slate-400 mt-0.5">現場 PDA / PAD 刷碼、效期確認及棧板點收</p>
+</div>
+<div class="text-slate-500 group-hover:text-blue-400 transition-colors">
+<i class="fa-solid fa-chevron-right text-sm"></i>
+</div>
+</a>`
+},
+{
+id: 'admin_dashboard',
+allowedRoles: ['admin', 'supervisor'],
+html: `
+<a href="order_dashboard.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-indigo-500/50 hover:shadow-indigo-900/20 transition-all duration-200 group block">
+<div class="bg-indigo-500/10 text-indigo-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
+<i class="fa-solid fa-sliders text-xl"></i>
+</div>
+<div class="flex-1">
+<h2 class="text-base font-bold text-slate-200 group-hover:text-indigo-400 transition-colors">訂單管理 (後台)</h2>
+<p class="text-xs text-slate-400 mt-0.5">進度重置、訂單管理與出貨排程分配</p>
+</div>
+<div class="text-slate-500 group-hover:text-indigo-400 transition-colors">
+<i class="fa-solid fa-chevron-right text-sm"></i>
+</div>
+</a>`
+},
+{
+id: 'users_management',
+allowedRoles: ['admin'],
+html: `
+<a href="users_management.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-emerald-500/50 hover:shadow-emerald-900/20 transition-all duration-200 group block">
+<div class="bg-emerald-500/10 text-emerald-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
+<i class="fa-solid fa-users-gear"></i>
+</div>
+<div class="flex-1">
+<h2 class="text-base font-bold text-slate-200 group-hover:text-emerald-400 transition-colors">人員權限管理</h2>
+<p class="text-xs text-slate-400 mt-0.5">系統人員工號開通、Auth 帳號連結與職責調整</p>
+</div>
+<div class="text-slate-500 group-hover:text-emerald-400 transition-colors">
+<i class="fa-solid fa-chevron-right text-sm"></i>
+</div>
+</a>`
+},
+{
+id: 'products',
+allowedRoles: ['admin', 'supervisor'],
+html: `
+<a href="products_management.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-emerald-500/50 hover:shadow-emerald-900/20 transition-all duration-200 group block">
+<div class="bg-emerald-500/10 text-emerald-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
+<i class="fa-solid fa-boxes-packing text-xl"></i>
+</div>
+<div class="flex-1">
+<h2 class="text-base font-bold text-slate-200 group-hover:text-emerald-400 transition-colors">產品主檔維護</h2>
+<p class="text-xs text-slate-400 mt-0.5">長寬高、才積、入數及毛重等基礎參數變更</p>
+</div>
+<div class="text-slate-500 group-hover:text-emerald-400 transition-colors">
+<i class="fa-solid fa-chevron-right text-sm"></i>
+</div>
+</a>`
+},
+{
+id: 'product_audit_logs',
+allowedRoles: ['admin'],
+html: `
+<a href="product_audit_logs.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-purple-500/50 hover:shadow-purple-900/20 transition-all duration-200 group block">
+<div class="bg-purple-500/10 text-purple-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
+<i class="fa-solid fa-clock-rotate-left text-xl"></i>
+</div>
+<div class="flex-1">
+<h2 class="text-base font-bold text-slate-200 group-hover:text-purple-400 transition-colors">產品主檔變更履歷</h2>
+<p class="text-xs text-slate-400 mt-0.5">產品主檔歷史修改記錄、變更前後差異查詢</p>
+</div>
+<div class="text-slate-500 group-hover:text-purple-400 transition-colors">
+<i class="fa-solid fa-chevron-right text-sm"></i>
+</div>
+</a>`
+},
+{
+id: 'download',
+allowedRoles: ['admin', 'supervisor'],
+html: `
+<a href="file_download.html" class="flex items-center gap-4 bg-slate-800/80 hover:bg-slate-800 p-5 rounded-2xl border border-slate-700/60 shadow-md hover:border-cyan-500/50 hover:shadow-cyan-900/20 transition-all duration-200 group block">
+<div class="bg-cyan-500/10 text-cyan-400 p-3 rounded-xl group-hover:scale-110 transition-transform flex items-center justify-center w-11 h-11">
+<i class="fa-solid fa-cloud-arrow-down text-xl"></i>
+</div>
+<div class="flex-1">
+<h2 class="text-base font-bold text-slate-200 group-hover:text-cyan-400 transition-colors">檔案下載專區</h2>
+<p class="text-xs text-slate-400 mt-0.5">相關報表與核心營運文件下載</p>
+</div>
+<div class="text-slate-500 group-hover:text-cyan-400 transition-colors">
+<i class="fa-solid fa-chevron-right text-sm"></i>
+</div>
+</a>`
+}
+];
 
-            let roleChinese = "出貨管理人員"; 
-            const currentRole = String(role).toLowerCase().trim();
+menuItems.forEach(item => {
+if (item.allowedRoles.includes(role)) {
+container.insertAdjacentHTML('beforeend', item.html);
+}
+});
 
-            if (currentRole === "admin") {
-                roleChinese = "系統管理員";
-            } else if (currentRole === "supervisor") {
-                roleChinese = "訂單管理人員";
-            }
+document.getElementById("link-change-password").href = "change_password.html";
+document.getElementById("user-display-name").innerText = userObject.display_name;
 
-            document.getElementById("user-role-tag").innerText = roleChinese;
-            document.getElementById("system-subtitle").innerText = "核心功能選單已載入";
-            document.getElementById("login-section").classList.add("hidden");
-            document.getElementById("menu-section").classList.remove("hidden");
-        }
+let roleChinese = "出貨管理人員";
+const currentRole = String(role).toLowerCase().trim();
 
-        // ================= ⏱️【進階功能：閒置超時自動登出】=================
-        let idleTimer = null;
-        const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 💡 設定閒置時間：10 分鐘 (10 * 60 * 1000 毫秒)
+if (currentRole === "admin") {
+roleChinese = "系統管理員";
+} else if (currentRole === "supervisor") {
+roleChinese = "訂單管理人員";
+}
 
-        // 重設計時器的函式
-        function resetIdleTimer() {
-            const isMenuHidden = document.getElementById("menu-section").classList.contains("hidden");
-            if (isMenuHidden) return;
+document.getElementById("user-role-tag").innerText = roleChinese;
+document.getElementById("system-subtitle").innerText = "核心功能選單已載入";
+document.getElementById("login-section").classList.add("hidden");
+document.getElementById("menu-section").classList.remove("hidden");
+}
 
-            if (idleTimer) clearTimeout(idleTimer);
+// ================= ⏱️=================
+let idleTimer = null;
+const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 💡 設定閒置時間：10 分鐘 (10 * 60 * 1000 毫秒)
 
-            idleTimer = setTimeout(() => {
-                alert("⏰ 系統提示：您已超過 10 分鐘未操作，系統已自動安全登出。");
-                handleLogout();
-            }, IDLE_TIMEOUT_MS);
-        }
+// 重設計時器的函式
+function resetIdleTimer() {
+const isMenuHidden = document.getElementById("menu-section").classList.contains("hidden");
+if (isMenuHidden) return;
 
-        ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart'].forEach(eventType => {
-            window.addEventListener(eventType, resetIdleTimer, { passive: true });
-        });
+if (idleTimer) clearTimeout(idleTimer);
 
-        window.addEventListener("DOMContentLoaded", () => {
-            resetIdleTimer();
-        });
-    </script>
+idleTimer = setTimeout(() => {
+alert("⏰ 系統提示：您已超過 10 分鐘未操作，系統已自動安全登出。");
+handleLogout(); // Auth 遷移：閒置登出同樣呼叫 Supabase Auth 登出
+}, IDLE_TIMEOUT_MS);
+}
+
+['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart'].forEach(eventType => {
+window.addEventListener(eventType, resetIdleTimer, { passive: true});
+});
+
+window.addEventListener("DOMContentLoaded", () => {
+resetIdleTimer();
+});
+</script>
 </body>
 </html>
