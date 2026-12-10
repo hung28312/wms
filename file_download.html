@@ -31,7 +31,7 @@
             const cachedData = sessionStorage.getItem("currentUser");
             
             if (!cachedData) {
-                alert("🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。");
+                try { sessionStorage.setItem("wms_flash", JSON.stringify({ message: "🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。", kind: "error" })); } catch (e) {}
                 window.location.href = "index.html";
                 return;
             }
@@ -122,7 +122,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, requireAuth, formatLocalDate, formatDisplayDate} from "./auth-guard.js";
+        import { wmsFetch, requireAuth, formatLocalDate, formatDisplayDate, showBanner} from "./auth-guard.js";
         // 🌟 請在此處設定您的 GitHub 帳號與專案儲存庫名稱 🌟
         const GITHUB_OWNER = "sunright28"; 
         const GITHUB_REPO = "wms";   
@@ -227,7 +227,7 @@
                 const rawData = await response.json();
 
                 if (!rawData || rawData.length === 0) {
-                    alert("⚠️ 雲端資料庫中目前沒有任何產品數據。");
+                    showBanner("⚠️ 雲端資料庫中目前沒有任何產品數據。", "warn");
                     return;
                 }
 
@@ -262,7 +262,7 @@
                 statusText.innerText = `🎉 成功匯出 ${finalFileName}！`;
                 statusText.className = "text-[11px] text-emerald-400 font-mono mt-0.5 truncate";
             } catch (err) {
-                alert(`❌ 匯出失敗：${err.message}`);
+                showBanner(`❌ 匯出失敗：${err.message}`, "error");
                 statusText.innerText = "發生技術錯誤，請重試。";
                 statusText.className = "text-[11px] text-rose-400 font-mono mt-0.5 truncate";
             } finally {

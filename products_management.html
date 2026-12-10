@@ -31,7 +31,7 @@
                 const cachedData = sessionStorage.getItem("currentUser");
                 
                 if (!cachedData) {
-                    alert("🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。");
+                    try { sessionStorage.setItem("wms_flash", JSON.stringify({ message: "🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。", kind: "error" })); } catch (e) {}
                     window.location.href = "index.html";
                     return;
                 }
@@ -185,7 +185,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, requireAuth, formatLocalDate } from "./auth-guard.js";
+        import { wmsFetch, requireAuth, formatLocalDate, showBanner, showConfirm } from "./auth-guard.js";
 
         let debounceTimer; 
         let isCreateMode = false; 
@@ -298,7 +298,7 @@
                     document.getElementById("edit-form-section").classList.remove("hidden");
                 }
             } catch (err) {
-                alert(`讀取詳細資料失敗: ${err.message}`);
+                showBanner(`讀取詳細資料失敗: ${err.message}`, "error");
             }
         }
 
@@ -327,8 +327,8 @@
             clearFormFields();
             document.getElementById("edit-form-section").classList.remove("hidden");
         }
-function handleCopyToNewProduct() {
-            if (!confirm("確定要將此產品數據複製為新範本嗎？\n系統將切換至新增介面，並保留目前的規格數值供您修改。")) {
+async function handleCopyToNewProduct() {
+            if (!(await showConfirm({ title: "複製為新範本", message: "確定要將此產品數據複製為新範本嗎？\n系統將切換至新增介面，並保留目前的規格數值供您修改。", confirmText: "確認複製", danger: false }))) {
                 return;
             }
             
@@ -407,8 +407,8 @@ function handleCopyToNewProduct() {
             document.getElementById("form-shelf-life").value = "";
         }
 
-        function handleCancel() {
-            if (confirm("確定要取消本次操作嗎？未儲存的變更將會遺失。")) {
+        async function handleCancel() {
+            if (await showConfirm({ title: "取消操作", message: "確定要取消本次操作嗎？未儲存的變更將會遺失。", confirmText: "確認取消", danger: false })) {
                 clearSearch();
             }
         }
@@ -424,7 +424,7 @@ function handleCopyToNewProduct() {
         async function executeInsertProduct() {
             // 安全防線：再次確保只有 admin 可以新增
             if (CURRENT_USER_ROLE !== "admin") {
-                alert("❌ 權限不足：您的帳號權限無法執行新增產品操作！");
+                showBanner("❌ 權限不足：您的帳號權限無法執行新增產品操作！", "error");
                 return;
             }
 
@@ -433,7 +433,7 @@ function handleCopyToNewProduct() {
             const btnSave = document.getElementById("btn-save");
 
             if (!itemNo || !itemName) {
-                alert("❌ 產品品號與產品品名為必填欄位！");
+                showBanner("❌ 產品品號與產品品名為必填欄位！", "error");
                 return;
             }
 
@@ -454,7 +454,7 @@ function handleCopyToNewProduct() {
                 created_at: new Date().toISOString()
             };
 
-            if (!confirm(`確定要建立全新產品 [${itemNo} - ${itemName}] 嗎？`)) {
+            if (!(await showConfirm({ title: "建立新產品", message: `確定要建立全新產品 [${itemNo} - ${itemName}] 嗎？`, confirmText: "確認建立", danger: false }))) {
                 return;
             }
 
@@ -479,11 +479,11 @@ function handleCopyToNewProduct() {
                     throw new Error(errText);
                 }
 
-                alert(`🎉 新增成功！\n全新產品 [${itemNo}] 已成功寫入雲端主檔。`);
+                showBanner(`🎉 新增成功！\n全新產品 [${itemNo}] 已成功寫入雲端主檔。`, "success");
                 clearSearch();
 
             } catch (err) {
-                alert(`建立失敗: ${err.message}`);
+                showBanner(`建立失敗: ${err.message}`, "error");
             } finally {
                 btnSave.disabled = false;
                 resetFormToEditMode();
@@ -513,11 +513,11 @@ function handleCopyToNewProduct() {
             };
 
             if (!updateData.item_name) {
-                alert("產品品名不能為空！");
+                showBanner("產品品名不能為空！", "error");
                 return;
             }
 
-            if (!confirm(`確定要儲存品號 [${itemNo}] 的變更嗎？\n此動作將會立即同步更新雲端資料。`)) {
+            if (!(await showConfirm({ title: "儲存變更", message: `確定要儲存品號 [${itemNo}] 的變更嗎？\n此動作將會立即同步更新雲端資料。`, confirmText: "確認儲存", danger: false }))) {
                 return;
             }
 
@@ -539,11 +539,11 @@ function handleCopyToNewProduct() {
                     throw new Error(errText);
                 }
 
-                alert(`🎉 儲存成功！\n品號 [${itemNo}] 的最新規格與修改時間已成功同步。`);
+                showBanner(`🎉 儲存成功！\n品號 [${itemNo}] 的最新規格與修改時間已成功同步。`, "success");
                 clearSearch(); 
                 
             } catch (err) {
-                alert(`儲存失敗: 發生技術性錯誤\n${err.message}`);
+                showBanner(`儲存失敗: 發生技術性錯誤\n${err.message}`, "error");
             } finally {
                 btnSave.disabled = false;
                 btnSave.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> 儲存變更並同步雲端`;

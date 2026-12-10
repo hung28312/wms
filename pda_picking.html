@@ -56,7 +56,7 @@
                 const cachedData = sessionStorage.getItem("currentUser");
                 
                 if (!cachedData) {
-                    alert("🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。");
+                    try { sessionStorage.setItem("wms_flash", JSON.stringify({ message: "🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。", kind: "error" })); } catch (e) {}
                     window.location.href = "index.html";
                     return;
                 }
@@ -225,7 +225,7 @@
     </main>
 
     <script type="module">
-        import { wmsFetch, wmsApi, wmsApiJson, callRpc, requireAuth, signOut, formatLocalDate, addDaysLocal, formatDisplayDate, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, isOfflineError, flushOfflineQueue } from "./auth-guard.js";
+        import { wmsFetch, wmsApi, wmsApiJson, callRpc, requireAuth, signOut, formatLocalDate, addDaysLocal, formatDisplayDate, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, isOfflineError, flushOfflineQueue, showBanner, showConfirm, flashBanner } from "./auth-guard.js";
         let currentPickerTableId = null;
         const currentUser = JSON.parse(sessionStorage.getItem("currentUser") || "{}"); // P0-12: 與登入同一儲存位置（sessionStorage），不再讀 localStorage
 
@@ -238,7 +238,7 @@
         let html5QrScanner = null;
         let isProcessingScan = false; // 防重覆觸發鎖
         async function logout() {
-            if (confirm("確定要登出系統並切換作業帳號嗎？")) {
+            if (await showConfirm({ title: "登出系統", message: "確定要登出系統並切換作業帳號嗎？", confirmText: "確認登出", danger: false })) {
                 stopCameraScanner();
                 // Auth 遷移：登出須呼叫 Supabase Auth 登出（清 session + 本機登入資料），
                 // 只清 sessionStorage 會留下 Auth session，下一班仍可用舊身分呼叫 API。
@@ -441,7 +441,7 @@
                         row.onclick = () => {
                             if (isLocked) {
                                 playBeep(300, 0.3);
-                                alert(`🚫 安全防護：該棧板目前由其他人員 [狀態: ${currentStatus}] 作業中，已被系統鎖定！`);
+                                showBanner(`🚫 安全防護：該棧板目前由其他人員 [狀態: ${currentStatus}] 作業中，已被系統鎖定！`, "error");
                             } else {
                                 console.log(`⚡ [續撿/開撿觸發] 棧板編號: ${p.pallet_no}, ID: ${p.id}`);
                                 activePalletObject = p; 
@@ -475,7 +475,7 @@
 
             if (isNotMyJob || checkStatus === "已完成") {
                 playBeep(300, 0.3);
-                alert(`🚫 點選失敗：該棧板剛剛已被其他人員更新或完工。系統將自動重新整理清單。`);
+                showBanner(`🚫 點選失敗：該棧板剛剛已被其他人員更新或完工。系統將自動重新整理清單。`, "error");
                 loadOrders(); 
                 return;
             }
@@ -484,7 +484,7 @@
             const nowISO = new Date().toISOString();
             
             // 抓取全域的數字型態 ID（從 index 傳過來解開的整數）
-            if (!currentPickerTableId) { alert("🚨 未取得已驗證的撿貨人身分，請重新登入！"); window.location.href = "index.html"; return; }
+            if (!currentPickerTableId) { flashBanner("🚨 未取得已驗證的撿貨人身分，請重新登入！", "error"); window.location.href = "index.html"; return; }
             const numericPickerId = parseInt(currentPickerTableId); // P0-21: 僅用已驗證 session 的 ID，不再預設為 1
 
             // P1-5 條件式搶棧板：只有 status 仍為「待撿貨」時才寫入，並要求
@@ -502,12 +502,28 @@
                 if (!claimRes.ok) throw new Error(`搶棧板寫入失敗（HTTP ${claimRes.status}），請重試`);
                 const claimed = await claimRes.json();
                 if (!Array.isArray(claimed) || claimed.length !== 1) {
-                    alert("🚫 這張棧板剛被別人搶走或已不在待撿貨狀態，請重新整理清單再選。");
+                    // 0 筆有兩種可能：被別人先搶走，或是更新被 RLS 政策擋住。
+                    // 重讀一次棧板來分辨：還在「待撿貨」且沒人領，代表不是被搶走，是權限擋住了。
+                    let blockedByPolicy = false;
+                    try {
+                        const reRes = await wmsFetch(`/pallet_orders?id=eq.${palletId}&select=status,picker_id`);
+                        if (reRes.ok) {
+                            const reRows = await reRes.json();
+                            blockedByPolicy = Array.isArray(reRows) && reRows.length === 1
+                                && reRows[0].status === "待撿貨"
+                                && (reRows[0].picker_id === null || reRows[0].picker_id === undefined || reRows[0].picker_id === "");
+                        }
+                    } catch (e) { /* 重讀失敗就沿用原本的搶走提示 */ }
+                    if (blockedByPolicy) {
+                        showBanner("🚫 領棧板被系統權限擋住了：這張棧板還在待撿貨、也還沒人領，請聯絡管理員檢查權限設定，不要一直重試。", "error");
+                    } else {
+                        showBanner("🚫 這張棧板剛被別人搶走或已不在待撿貨狀態，請重新整理清單再選。", "error");
+                    }
                     loadOrders();
                     return;
                 }
             } catch (syncErr) {
-                alert(`❌ 搶棧板失敗：${syncErr.message}`);
+                showBanner(`❌ 搶棧板失敗：${syncErr.message}`, "error");
                 loadOrders();
                 return;
             }
@@ -629,7 +645,7 @@
                 focusScanInput();
 
             } catch (err) {
-                alert(err.message);
+                showBanner(err.message, "error");
                 backToOrders();
             } finally {
                 if (loader) loader.classList.add("hidden");
@@ -643,7 +659,7 @@
             const selectedDate = dateInput.value;
 
             if (!selectedDate) {
-                alert("請先選擇有效的效期日期！");
+                showBanner("請先選擇有效的效期日期！", "warn");
                 return;
             }
 
@@ -673,7 +689,7 @@
 
                 showScanFeedback(`✅ 效期設定成功！請再次掃描條碼點收。`, "success");
             } catch (error) {
-                alert(`❌ 儲存失敗！\n原因：${error.message}`);
+                showBanner(`❌ 儲存失敗！\n原因：${error.message}`, "error");
                 dateInput.disabled = false;
                 btnSave.disabled = false;
                 btnSave.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> 儲存`;
@@ -773,7 +789,7 @@
                     }
                     throw err;
                 }
-                if (currentPalletId === op.palletId) { setTimeout(() => { alert("🎉 離線期間排隊的結案已補送成功！"); backToOrders(); }, 300); }
+                if (currentPalletId === op.palletId) { setTimeout(() => { showBanner("🎉 離線期間排隊的結案已補送成功！", "success"); backToOrders(); }, 300); }
                 return;
             }
             const e = new Error(`未知的佇列操作：${op.type}`); e.dropOp = true; throw e;
@@ -910,7 +926,7 @@
             try {
                 await callRpc("complete_pallet", { p_pallet_id: currentPalletId });
                 setTimeout(() => {
-                    alert("🎉 太棒了！本棧板所有品項已全數點收完畢，單據已自動結案！");
+                    showBanner("🎉 太棒了！本棧板所有品項已全數點收完畢，單據已自動結案！", "success");
                     backToOrders();
                 }, 500);
             } catch (err) {
@@ -924,7 +940,7 @@
                 }
                 console.error("結案失敗:", err);
                 showScanFeedback(`❌ 結案失敗：${err.message}，請重試（可再掃一筆或按返回重整）`, "error");
-                alert(`❌ 結案失敗：${err.message}\n請稍後再試，畫面仍停留在本棧板，不會誤以為已結案。`);
+                showBanner(`❌ 結案失敗：${err.message}\n請稍後再試，畫面仍停留在本棧板，不會誤以為已結案。`, "error");
             }
         }
 
@@ -962,7 +978,7 @@
 
                 html5QrScanner.start({ facingMode: "environment" }, config, onScanSuccess, onScanFailure)
                 .catch(err => {
-                    alert("相機開啟失敗: " + err);
+                    showBanner("相機開啟失敗: " + err, "error");
                     stopCameraScanner();
                 });
             } else {
@@ -1066,7 +1082,7 @@
             if (CURRENT_USER_TABLE_ID) {
                 currentPickerTableId = parseInt(CURRENT_USER_TABLE_ID);
             } else {
-                alert("🚨 未取得已驗證的撿貨人身分，請重新登入！");
+                flashBanner("🚨 未取得已驗證的撿貨人身分，請重新登入！", "error");
                 window.location.href = "index.html";
                 return;
             }

@@ -74,11 +74,11 @@
     </div>
 
     <script type="module">
-import { supabase, getProfile, signOut} from "./auth-guard.js";
+import { supabase, getProfile, signOut, showBanner, flashBanner, showFlashBanner } from "./auth-guard.js";
 
 // 1. 初始化檢查：只信任有效的 Supabase Auth session，
 // 再用 getProfile 載入人員檔案；無 session 或無 profile 時顯示登入畫面。
-document.addEventListener("DOMContentLoaded", async () => {
+document.addEventListener("DOMContentLoaded", async () => { showFlashBanner(); // 站內提示：顯示上一頁留下的跨頁訊息
 const { data: { session}} = await supabase.auth.getSession();
 if (session) {
 const profile = await getProfile();
@@ -125,7 +125,7 @@ const userPass = document.getElementById("auth-pass").value.trim();
 const btnSubmit = document.getElementById("btn-auth-submit");
 
 if (!userId ||!userPass) {
-alert("請填寫工號與密碼");
+showBanner("請填寫工號與密碼", "warn");
 return;
 }
 
@@ -139,14 +139,14 @@ const email = `${userId}@wms.local`;
 const { data, error} = await supabase.auth.signInWithPassword({ email, password: userPass});
 
 if (error ||!data.session) {
-alert("❌ 工號或密碼錯誤，請重新確認！");
+showBanner("❌ 工號或密碼錯誤，請重新確認！", "error");
 return;
 }
 
 const profile = await getProfile();
 if (!profile) {
 await supabase.auth.signOut();
-alert("❌ 此帳號尚未建立人員檔案，請聯絡系統管理員！");
+showBanner("❌ 此帳號尚未建立人員檔案，請聯絡系統管理員！", "error");
 return;
 }
 
@@ -155,7 +155,7 @@ const statusStr = profile.active;
 if (statusStr === "離職" || statusStr === "留職" || statusStr === false) {
 await supabase.auth.signOut();
 const stateText = (statusStr === "留職")? "留職停薪": "已離職";
-alert(`🚫 權限阻擋：帳號 [ ${profile.display_name || userId}] 目前狀態為「${stateText}」，無法存取系統！`);
+showBanner(`🚫 權限阻擋：帳號 [ ${profile.display_name || userId}] 目前狀態為「${stateText}」，無法存取系統！`, "error");
 return;
 }
 
@@ -172,7 +172,7 @@ sessionStorage.setItem("currentUser", JSON.stringify(sessionUser));
 renderMenuByRole(sessionUser);
 
 } catch (err) {
-alert(`連線技術錯誤: ${err.message}`);
+showBanner(`連線技術錯誤: ${err.message}`, "error");
 } finally {
 btnSubmit.disabled = false;
 btnSubmit.innerHTML = "登入系統";
@@ -328,7 +328,7 @@ if (isMenuHidden) return;
 if (idleTimer) clearTimeout(idleTimer);
 
 idleTimer = setTimeout(() => {
-alert("⏰ 系統提示：您已超過 10 分鐘未操作，系統已自動安全登出。");
+flashBanner("⏰ 系統提示：您已超過 10 分鐘未操作，系統已自動安全登出。", "warn");
 handleLogout(); // Auth 遷移：閒置登出同樣呼叫 Supabase Auth 登出
 }, IDLE_TIMEOUT_MS);
 }

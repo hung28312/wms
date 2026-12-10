@@ -30,7 +30,7 @@
                 const cachedData = sessionStorage.getItem("currentUser");
                 
                 if (!cachedData) {
-                    alert("🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。");
+                    try { sessionStorage.setItem("wms_flash", JSON.stringify({ message: "🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。", kind: "error" })); } catch (e) {}
                     window.location.href = "index.html";
                     return;
                 }
@@ -47,7 +47,7 @@
                     // P0-7/P1-1 (2026-12-10): 訂單管理頁僅限 admin / supervisor。
                     // 注意：客戶端檢查僅為過渡，真正管制須靠伺服器端 RLS（仍待修）。
                     if (CURRENT_USER_ROLE !== "admin" && CURRENT_USER_ROLE !== "supervisor") {
-                        alert("❌ 權限不足：您目前的職責無法存取訂單管理控制台！");
+                        try { sessionStorage.setItem("wms_flash", JSON.stringify({ message: "❌ 權限不足：您目前的職責無法存取訂單管理控制台！", kind: "error" })); } catch (e) {}
                         window.location.href = "index.html";
                         return;
                     }
@@ -115,7 +115,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, wmsApi, callRpc, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatDisplayDate, formatTaipeiTime } from "./auth-guard.js";
+        import { wmsFetch, wmsApi, callRpc, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatDisplayDate, formatTaipeiTime, showBanner, showConfirm } from "./auth-guard.js";
 
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
@@ -148,7 +148,7 @@
             const loader = document.getElementById("loader-status");
             const content = document.getElementById("dashboard-content");
 
-            if(!start || !end) return alert("請選擇日期");
+            if(!start || !end) { showBanner("請選擇日期", "warn"); return; }
             content.innerHTML = ""; loader.classList.remove("hidden");
 
             try {
@@ -359,10 +359,10 @@
         // 伺服器端再檢查一次必須是 admin，前端檢查只是先擋下誤按。
         async function deleteEntireOrderGroup(vendor, date, palletIds) {
             if (String(CURRENT_USER_ROLE || "").trim().toLowerCase() !== "admin") {
-                alert("🚨 權限不足：只有系統管理員可以刪除整筆訂單！");
+                showBanner("🚨 權限不足：只有系統管理員可以刪除整筆訂單！", "error");
                 return;
             }
-            if(!confirm(`🚨 永久刪除訂單核心警告！\n\n確定要永久刪除客戶 [ ${vendor} ] 的整筆訂單嗎？\n這將一併永久刪除頂層波次單據(orders)、底下 ${palletIds.length} 個棧板以及所有關聯物料，資料將完全抹除！`)) return;
+            if(!(await showConfirm({ title: "🚨 永久刪除訂單核心警告！", message: `確定要永久刪除客戶 [ ${vendor} ] 的整筆訂單嗎？\n這將一併永久刪除頂層波次單據(orders)、底下 ${palletIds.length} 個棧板以及所有關聯物料，資料將完全抹除！`, confirmText: "確認刪除", danger: true }))) return;
 
             try {
                 if (!palletIds || palletIds.length === 0) throw new Error("找不到要刪除的棧板");
@@ -372,10 +372,10 @@
                 const checkData = await checkOrderRes.json();
                 if (!checkData || checkData.length === 0 || !checkData[0].order_id) throw new Error("找不到這筆訂單");
                 await callRpc("delete_order", { p_order_id: checkData[0].order_id });
-                alert(`🗑️ 該訂單總檔(orders)及其附屬的 ${palletIds.length} 個棧板、關聯物料已完全永久刪除！`);
+                showBanner(`🗑️ 該訂單總檔(orders)及其附屬的 ${palletIds.length} 個棧板、關聯物料已完全永久刪除！`, "success");
                 fetchOrdersByGroup();
             } catch (err) {
-                alert(`❌ 刪除失敗：${err.message}\n資料沒有被改動，請勿重複刪除，必要時聯絡管理員檢查。`);
+                showBanner(`❌ 刪除失敗：${err.message}\n資料沒有被改動，請勿重複刪除，必要時聯絡管理員檢查。`, "error");
                 fetchOrdersByGroup();
             }
         }
@@ -384,13 +384,13 @@
         // 一次 RPC 呼叫，在交易內把棧板改回待撿貨、品項歸零、效期還原、
         // 再重算訂單進度；失敗整筆回滾。
         async function rollbackPallet(palletId, palletNo, orderId) {
-            if(!confirm(`⚠️ 確定要將棧板 [ ${palletNo} ] 退回待撿貨狀態嗎？`)) return;
+            if(!(await showConfirm({ title: "退回棧板", message: `⚠️ 確定要將棧板 [ ${palletNo} ] 退回待撿貨狀態嗎？`, confirmText: "確認退回", danger: false }))) return;
 
             try {
                 await callRpc("rollback_pallet", { p_pallet_id: palletId });
-                alert(`🎉 棧板 [ ${palletNo} ] 已成功退回未撿貨狀態，波次單據完工進度已同步更新！`);
+                showBanner(`🎉 棧板 [ ${palletNo} ] 已成功退回未撿貨狀態，波次單據完工進度已同步更新！`, "success");
                 fetchOrdersByGroup();
-            } catch (err) { alert(`退回失敗：${err.message}`); }
+            } catch (err) { showBanner(`退回失敗：${err.message}`, "error"); }
         }
 
         // ⏱️ 格式化時間區塊（P1-18：一律顯示 Asia/Taipei 時間，不用裝置本地時間）

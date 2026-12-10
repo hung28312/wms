@@ -34,7 +34,7 @@
                 const cachedData = sessionStorage.getItem("currentUser");
                 
                 if (!cachedData) {
-                    alert("🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。");
+                    try { sessionStorage.setItem("wms_flash", JSON.stringify({ message: "🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。", kind: "error" })); } catch (e) {}
                     window.location.href = "index.html";
                     return;
                 }
@@ -224,7 +224,7 @@
     </div>
 
         <script type="module">
-        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate, formatDisplayDate, getSession, supabase } from "./auth-guard.js";
+        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate, formatDisplayDate, getSession, supabase, showBanner, showConfirm, flashBanner } from "./auth-guard.js";
 
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
@@ -240,7 +240,7 @@
         // 真正的管制靠伺服器端 RLS（users 寫入只限 admin）。
         function requireAdmin(actionName) {
             if (String(CURRENT_USER_ROLE || "").trim().toLowerCase() !== "admin") {
-                alert("🚨 權限不足：只有系統管理員可以" + (actionName || "執行此操作") + "！");
+                showBanner("🚨 權限不足：只有系統管理員可以" + (actionName || "執行此操作") + "！", "error");
                 return false;
             }
             return true;
@@ -488,7 +488,7 @@
 
             const isEdit = (targetId !== "");
             if(!username || !displayName) {
-                alert("🚨 欄位阻擋：工號、姓名為必填，不可留空！");
+                showBanner("🚨 欄位阻擋：工號、姓名為必填，不可留空！", "error");
                 return;
             }
 
@@ -496,17 +496,17 @@
             // 編輯時留空表示不更動既有連結。
             const uuidRe = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
             if (!isEdit && !authUserId) {
-                alert("🚨 新增帳號時，Auth 使用者 UUID 為必填！\n請先到 Supabase Dashboard → Authentication → Add user 建立 Auth 帳號（Email：工號 + @wms.local），再把該帳號的 User UID 貼上。");
+                showBanner("🚨 新增帳號時，Auth 使用者 UUID 為必填！\n請先到 Supabase Dashboard → Authentication → Add user 建立 Auth 帳號（Email：工號 + @wms.local），再把該帳號的 User UID 貼上。", "error");
                 return;
             }
             if (authUserId && !uuidRe.test(authUserId)) {
-                alert("🚨 Auth 使用者 UUID 格式不正確，請貼上完整的 UUID。");
+                showBanner("🚨 Auth 使用者 UUID 格式不正確，請貼上完整的 UUID。", "error");
                 return;
             }
 
             // 阻擋惡意修改本尊或測試管理帳號的機制
             if (isEdit && (username === "120404" || username === "admin") && role !== "admin") {
-                alert("🚨 資安防禦：禁止調降核心系統測試管理員的 [admin] 權限職等！");
+                showBanner("🚨 資安防禦：禁止調降核心系統測試管理員的 [admin] 權限職等！", "error");
                 return;
             }
 
@@ -544,12 +544,12 @@
                     throw new Error(errText);
                 }
 
-                alert(isEdit ? `🎉 成功更新人員：[ ${displayName} ] 的最新資料！` : `🎉 成功新增同仁權限帳號：[ ${displayName} ]！\n請確認該 Auth 帳號已在 Supabase Dashboard 建立完成，否則此人仍無法登入。`);
+                showBanner(isEdit ? `🎉 成功更新人員：[ ${displayName} ] 的最新資料！` : `🎉 成功新增同仁權限帳號：[ ${displayName} ]！\n請確認該 Auth 帳號已在 Supabase Dashboard 建立完成，否則此人仍無法登入。`, "success", !isEdit);
                 closeUserModal();
                 fetchAllUsers();
 
             } catch (err) {
-                alert(`⚠️ 作業失敗！\n錯誤訊息: ${err.message}`);
+                showBanner(`⚠️ 作業失敗！\n錯誤訊息: ${err.message}`, "error");
             } finally {
                 btnSubmit.disabled = false;
                 btnSubmit.innerHTML = "確認儲存";
@@ -560,21 +560,21 @@
         async function deleteUser(id, displayName) {
             if (!requireAdmin("刪除帳號")) return;
             if(displayName === "測試管理員" || id === 1) {
-                alert("🚨 資安防禦：核心系統出廠預設帳戶，禁止自前端直接移除！");
+                showBanner("🚨 資安防禦：核心系統出廠預設帳戶，禁止自前端直接移除！", "error");
                 return;
             }
 
-            if(!confirm(`🚨 組織重組最高警告！\n\n確定要永久刪除同仁 [ ${displayName} ] 嗎？\n這將導致該帳號獨立記錄被抹除！`)) return;
+            if(!(await showConfirm({ title: "🚨 組織重組最高警告！", message: `確定要永久刪除同仁 [ ${displayName} ] 嗎？\n這將導致該帳號獨立記錄被抹除！`, confirmText: "確認刪除", danger: true }))) return;
 
             try {
                 const res = await wmsFetch(`/users?id=eq.${id}`, { method: "DELETE" });
 
                 if (!res.ok) throw new Error(await res.text());
 
-                alert(`🗑️ 帳號抹除成功！人員 [ ${displayName} ] 已自系統中移除。\n⚠️ 請另外到 Supabase Dashboard → Authentication 刪除對應的 Auth 使用者，否則該 Auth 帳號仍存在（登入時會因找不到人員檔案而被拒絕）。`);
+                showBanner(`🗑️ 帳號抹除成功！人員 [ ${displayName} ] 已自系統中移除。\n⚠️ 請另外到 Supabase Dashboard → Authentication 刪除對應的 Auth 使用者，否則該 Auth 帳號仍存在（登入時會因找不到人員檔案而被拒絕）。`, "success", true);
                 fetchAllUsers();
             } catch (err) {
-                alert(`刪除失敗！該人員目前可能已被綁定於特定的現存棧板出貨單據中 (系統 picker_id 外鍵安全關聯保護中)：\n${err.message}`);
+                showBanner(`刪除失敗！該人員目前可能已被綁定於特定的現存棧板出貨單據中 (系統 picker_id 外鍵安全關聯保護中)：\n${err.message}`, "error");
             }
         }
 
@@ -589,15 +589,15 @@
             if (!requireAdmin("重設他人密碼")) return;
             const target = (allUsersCache || []).find(u => Number(u.id) === Number(userId));
             if (!target) {
-                alert("🚨 找不到該使用者，請重新整理頁面再試。");
+                showBanner("🚨 找不到該使用者，請重新整理頁面再試。", "error");
                 return;
             }
             if (!target.auth_user_id) {
-                alert("🚨 該使用者尚未連結 Auth 帳號，無法從網頁重設密碼。\n請先到 Supabase Dashboard → Authentication → Add user 建立 Auth 帳號（Email：工號 + @wms.local），再把 User UID 貼到人員檔案的 Auth 使用者 UUID 欄位。");
+                showBanner("🚨 該使用者尚未連結 Auth 帳號，無法從網頁重設密碼。\n請先到 Supabase Dashboard → Authentication → Add user 建立 Auth 帳號（Email：工號 + @wms.local），再把 User UID 貼到人員檔案的 Auth 使用者 UUID 欄位。", "error");
                 return;
             }
             if (String(target.active || "在職").trim() === "離職") {
-                alert("🚨 該使用者已離職，不可重設密碼。");
+                showBanner("🚨 該使用者已離職，不可重設密碼。", "error");
                 return;
             }
             document.getElementById("reset-target-id").value = target.id;
@@ -623,19 +623,19 @@
             const btnSubmit = document.getElementById("btn-reset-submit");
 
             if (!targetId) {
-                alert("🚨 找不到重設對象，請關閉視窗再試一次。");
+                showBanner("🚨 找不到重設對象，請關閉視窗再試一次。", "error");
                 return;
             }
             if (!newPassword || newPassword.length < 6) {
-                alert("🚨 新暫時密碼至少需要 6 碼（建議 8 碼以上）。");
+                showBanner("🚨 新暫時密碼至少需要 6 碼（建議 8 碼以上）。", "error");
                 return;
             }
             if (newPassword.trim().length < 6) {
-                alert("🚨 新暫時密碼至少需要 6 碼（建議 8 碼以上）。");
+                showBanner("🚨 新暫時密碼至少需要 6 碼（建議 8 碼以上）。", "error");
                 return;
             }
             if (newPassword !== confirmPassword) {
-                alert("🚨 兩次輸入的新密碼不一致，請重新輸入。");
+                showBanner("🚨 兩次輸入的新密碼不一致，請重新輸入。", "error");
                 return;
             }
 
@@ -652,7 +652,7 @@
                 // 會用它驗證呼叫者身分與 WMS 管理員角色。
                 const session = await getSession();
                 if (!session) {
-                    alert("🚨 登入已逾期，請重新登入後再試。");
+                    flashBanner("🚨 登入已逾期，請重新登入後再試。", "error");
                     window.location.href = "index.html";
                     return;
                 }
@@ -668,10 +668,10 @@
                 if (!data || data.ok !== true) {
                     throw new Error((data && data.error) || "重設失敗，請稍後再試");
                 }
-                alert(`🎉 已重設 [ ${targetName} ] 的密碼！\n請立即把新暫時密碼告訴他，並請他首次登入後到「變更密碼」頁換成自己的密碼。`);
+                showBanner(`🎉 已重設 [ ${targetName} ] 的密碼！\n請立即把新暫時密碼告訴他，並請他首次登入後到「變更密碼」頁換成自己的密碼。`, "success", true);
                 closeResetPasswordModal();
             } catch (err) {
-                alert(`⚠️ 重設失敗！\n錯誤訊息: ${err.message}\n若顯示 404 或連線失敗，代表 Edge Function 尚未部署，請先依 README 部署 supabase/functions/admin-reset-password 再重試。`);
+                showBanner(`⚠️ 重設失敗！\n錯誤訊息: ${err.message}\n若顯示 404 或連線失敗，代表 Edge Function 尚未部署，請先依 README 部署 supabase/functions/admin-reset-password 再重試。`, "error");
             } finally {
                 btnSubmit.disabled = false;
                 btnSubmit.innerHTML = "確認重設";

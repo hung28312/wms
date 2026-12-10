@@ -33,7 +33,7 @@
         (function() {
             const cachedData = sessionStorage.getItem("currentUser");
             if (!cachedData) {
-                alert("🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。");
+                try { sessionStorage.setItem("wms_flash", JSON.stringify({ message: "🚨 安全警告：偵測到非法存取！請先從主系統登入驗證。", kind: "error" })); } catch (e) {}
                 window.location.href = "index.html";
                 return;
             }
@@ -170,7 +170,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatTaipeiDateTime } from "./auth-guard.js";
+        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatTaipeiDateTime, showBanner } from "./auth-guard.js";
 
         let currentLogs = [];
         // P1-13: 每頁 20 筆，伺服器端分頁（limit + offset + count=exact）。
@@ -231,7 +231,7 @@
 
             // P1-13: 開始/結束日打反時明確提示，不要顯示空清單讓人以為沒資料。
             if (startDate && endDate && startDate > endDate) {
-                alert("開始日期不能晚於結束日期，請重新選擇。");
+                showBanner("開始日期不能晚於結束日期，請重新選擇。", "warn");
                 btnSearch.disabled = false;
                 btnSearch.innerHTML = `<i class="fa-solid fa-magnifying-glass"></i> 搜尋`;
                 return;
@@ -312,7 +312,7 @@
                 }).join('');
 
             } catch (err) {
-                alert(`讀取錯誤: ${err.message}`);
+                showBanner(`讀取錯誤: ${err.message}`, "error");
             } finally {
                 btnSearch.disabled = false;
                 btnSearch.innerHTML = `<i class="fa-solid fa-magnifying-glass"></i> 搜尋`;

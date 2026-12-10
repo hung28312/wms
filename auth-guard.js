@@ -62,7 +62,8 @@ export async function requireRole(roles) {
     String(r).trim().toLowerCase()
   );
   if (!profile || !allowed.includes(role)) {
-    alert("🚨 權限不足：您的角色無法存取此頁面！");
+    // 站內提示（2026-12-10）：訊息以 flash 留給登入頁顯示，再導回首頁。
+    flashBanner("🚨 權限不足：您的角色無法存取此頁面！", "error");
     window.location.href = "index.html";
     return null;
   }
@@ -171,7 +172,11 @@ export function plainErrorMessage(status) {
   return map[status] || `連線失敗（HTTP ${status}），請稍後再試`;
 }
 // 非阻斷橫幅：錯誤提示留到被關閉為止，不用 alert 凍結相機/畫面。
-export function showBanner(message, kind = "error") {
+// 站內提示（2026-12-10）：成功綠色 4 秒後自動消失；錯誤紅色、警告琥珀色
+// 留到手動關閉。訊息中的換行以 pre-line 呈現。
+// sticky=true 時即使是成功訊息也不自動消失，留到手動關閉（用於帶有後續
+// 操作指示的重要成功訊息，例如帳號抹除、重設密碼、新增帳號）。
+export function showBanner(message, kind = "error", sticky = false) {
   let bar = document.getElementById("wms-banner");
   if (!bar) {
     bar = document.createElement("div");
@@ -180,15 +185,74 @@ export function showBanner(message, kind = "error") {
     const host = document.querySelector("body > div") || document.body;
     host.prepend(bar);
   }
+  if (bar._hideTimer) { clearTimeout(bar._hideTimer); bar._hideTimer = null; }
   bar.style.background = kind === "success" ? "#065f46" : kind === "warn" ? "#92400e" : "#7f1d1d";
   bar.style.color = "#fff";
   bar.innerHTML = "";
-  const span = document.createElement("span"); span.textContent = message; bar.appendChild(span);
+  const span = document.createElement("span"); span.textContent = message; span.style.whiteSpace = "pre-line"; bar.appendChild(span);
   const btn = document.createElement("button"); btn.textContent = "✕ 關閉";
   btn.style.cssText = "background:transparent;border:1px solid #fff;color:#fff;border-radius:8px;padding:2px 8px;cursor:pointer;flex-shrink:0;";
   btn.onclick = () => bar.remove(); bar.appendChild(btn);
   bar.classList.remove("hidden");
+  if (kind === "success" && !sticky) bar._hideTimer = setTimeout(() => bar.remove(), 4000);
   return bar;
+}
+// 跨頁訊息（flash）：提示後立刻導頁時，橫幅來不及被看見，
+// 先把訊息存進 sessionStorage，導到 index.html 後由 showFlashBanner() 顯示。
+// 早期 classic script（body 頂端的安全檢查區塊，auth-guard.js 模組尚未執行）
+// 直接用同一把 key "wms_flash" 寫入 sessionStorage，格式與 flashBanner 相同。
+export const FLASH_KEY = "wms_flash";
+export function flashBanner(message, kind = "error") {
+  try { sessionStorage.setItem(FLASH_KEY, JSON.stringify({ message, kind })); } catch {}
+}
+export function showFlashBanner() {
+  let raw = null;
+  try { raw = sessionStorage.getItem(FLASH_KEY); sessionStorage.removeItem(FLASH_KEY); } catch {}
+  if (!raw) return false;
+  try {
+    const o = JSON.parse(raw);
+    if (o && o.message) { showBanner(o.message, o.kind || "error"); return true; }
+  } catch {}
+  return false;
+}
+// 站內確認彈窗：取代原生 confirm()（會被瀏覽器攔截、無反應）。
+// 回傳 Promise<boolean>：只有明確按「確認」才回傳 true；取消、點遮罩、按 Esc 都回傳 false。
+// 預設焦點在「取消」按鈕，避免誤按 Enter 就執行破壞性操作。
+export function showConfirm({ title = "請確認", message = "", confirmText = "確認", cancelText = "取消", danger = true } = {}) {
+  return new Promise((resolve) => {
+    let overlay = document.getElementById("wms-confirm-overlay");
+    if (overlay) overlay.remove();
+    overlay = document.createElement("div");
+    overlay.id = "wms-confirm-overlay";
+    overlay.style.cssText = "position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.7);padding:16px;";
+    const box = document.createElement("div");
+    box.style.cssText = "background:#1e293b;color:#f1f5f9;border:1px solid #475569;border-radius:16px;max-width:480px;width:100%;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,0.5);font-family:'Noto Sans TC',ui-sans-serif,system-ui,sans-serif;";
+    const t = document.createElement("div");
+    t.style.cssText = "font-size:16px;font-weight:900;margin-bottom:8px;white-space:pre-line;";
+    t.textContent = title;
+    const m = document.createElement("div");
+    m.style.cssText = "font-size:13px;line-height:1.7;color:#cbd5e1;white-space:pre-line;margin-bottom:16px;";
+    m.textContent = message;
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.textContent = cancelText;
+    cancelBtn.style.cssText = "padding:10px 18px;border-radius:10px;border:1px solid #475569;background:#334155;color:#f1f5f9;font-weight:700;font-size:14px;cursor:pointer;";
+    const okBtn = document.createElement("button");
+    okBtn.textContent = confirmText;
+    okBtn.style.cssText = "padding:10px 18px;border-radius:10px;border:none;background:" + (danger ? "#dc2626" : "#4f46e5") + ";color:#fff;font-weight:700;font-size:14px;cursor:pointer;";
+    row.appendChild(cancelBtn); row.appendChild(okBtn);
+    box.appendChild(t); box.appendChild(m); box.appendChild(row);
+    overlay.appendChild(box);
+    const done = (v) => { overlay.remove(); document.removeEventListener("keydown", onKey, true); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(false); } };
+    cancelBtn.onclick = () => done(false);
+    okBtn.onclick = () => done(true);
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) done(false); });
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(overlay);
+    cancelBtn.focus();
+  });
 }
 // 帶 .ok 檢查的請求：失敗時拋出帶狀態碼的錯誤並顯示白話橫幅。
 // opts.silent=true 時不顯示橫幅（由呼叫端自行處理訊息）。
@@ -314,4 +378,4 @@ export async function flushOfflineQueue(sendOne, onProgress) {
 }
 
 // 供非 module 的舊式程式取用（各頁主要邏輯請優先用 import）。
-window.WMSAuth = { supabase, getSession, getProfile, requireAuth, requireRole, signOut, wmsFetch, wmsApi, wmsApiJson, showBanner, plainErrorMessage, formatLocalDate, addDaysLocal, formatDisplayDate, formatTaipeiDateTime, formatTaipeiTime, parseContentRange, TAIPEI_TZ, callRpc, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, offlineQueueRemove, isOfflineError, flushOfflineQueue, OFFLINE_QUEUE_KEY };
+window.WMSAuth = { supabase, getSession, getProfile, requireAuth, requireRole, signOut, wmsFetch, wmsApi, wmsApiJson, showBanner, showConfirm, flashBanner, showFlashBanner, FLASH_KEY, plainErrorMessage, formatLocalDate, addDaysLocal, formatDisplayDate, formatTaipeiDateTime, formatTaipeiTime, parseContentRange, TAIPEI_TZ, callRpc, offlineQueueLoad, offlineQueueSave, offlineQueueCount, offlineQueueEnqueue, offlineQueueRemove, isOfflineError, flushOfflineQueue, OFFLINE_QUEUE_KEY };
