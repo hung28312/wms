@@ -178,8 +178,44 @@
         </div>
     </div>
 
+    <!-- 重設密碼彈窗（WMS 使用者管理員專用） -->
+    <!-- 只有 users 表 role=admin 的 WMS 使用者管理員才能用；不是 Supabase Dashboard 專案擁有者。 -->
+    <!-- 本頁不接觸 service_role key：新密碼只經 HTTPS 送到 Edge Function， -->
+    <!-- 由 Edge Function 在伺服器端用環境變數裡的 service_role key 呼叫 Auth Admin API。 -->
+    <div id="reset-password-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
+        <div class="bg-slate-800 max-w-sm w-full p-6 rounded-2xl border border-slate-700 shadow-2xl space-y-4 relative">
+            <button onclick="closeResetPasswordModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white transition-colors"><i class="fa-solid fa-xmark text-lg"></i></button>
+            <div class="flex items-center gap-2.5 border-b border-slate-700/50 pb-3">
+                <div class="w-9 h-9 rounded-xl bg-amber-600/20 text-amber-400 flex items-center justify-center text-base shadow-inner">
+                    <i class="fa-solid fa-key"></i>
+                </div>
+                <div>
+                    <h3 class="text-sm font-black tracking-wider text-white">重設使用者密碼</h3>
+                    <p class="text-[10px] text-slate-400">WMS 使用者管理員 (users 表 role=admin) 專用；不是 Supabase Dashboard 專案擁有者</p>
+                </div>
+            </div>
+            <input type="hidden" id="reset-target-id">
+            <p class="text-xs text-slate-300">對象：<span id="reset-target-name" class="font-bold text-white"></span>（工號 <span id="reset-target-username" class="font-mono"></span>）</p>
+            <p class="text-[11px] text-amber-400/90 leading-relaxed">重設後請立即把這組暫時密碼告訴本人，並請他首次登入後到「變更密碼」頁換成自己的密碼。管理員無法得知使用者現在的密碼，只能幫他重設一組新的。</p>
+            <div class="space-y-3.5 text-xs">
+                <div>
+                    <label class="block font-bold text-slate-400 mb-1">新暫時密碼（至少 6 碼，建議 8 碼以上）</label>
+                    <input type="password" id="input-reset-password" autocomplete="new-password" placeholder="請輸入新暫時密碼" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500 transition-colors">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-400 mb-1">再輸入一次新暫時密碼</label>
+                    <input type="password" id="input-reset-password-confirm" autocomplete="new-password" placeholder="請再輸入一次" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500 transition-colors">
+                </div>
+                <div class="flex gap-2 pt-2">
+                    <button onclick="closeResetPasswordModal()" class="flex-1 bg-slate-700 hover:bg-slate-650 text-slate-300 font-bold py-2 rounded-xl transition-colors cursor-pointer">取消</button>
+                    <button onclick="submitResetPassword()" id="btn-reset-submit" class="flex-1 bg-amber-600 hover:bg-amber-700 text-white font-bold py-2 rounded-xl transition-all cursor-pointer shadow-md">確認重設</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
         <script type="module">
-        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate } from "./auth-guard.js";
+        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate, getSession, supabase } from "./auth-guard.js";
 
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
@@ -335,6 +371,9 @@
                     <div class="flex gap-2 border-t border-slate-700/30 pt-2.5">
                         <button onclick="openEditModal(${JSON.stringify(user).replace(/"/g, '&quot;')})" class="flex-1 bg-slate-700/60 hover:bg-slate-700 text-slate-300 hover:text-white font-bold py-1.5 rounded-xl text-[11px] transition-colors flex items-center justify-center gap-1 cursor-pointer">
                             <i class="fa-solid fa-user-pen"></i> 編輯修改
+                        </button>
+                        <button onclick="openResetPasswordModal(${user.id})" class="flex-1 bg-amber-500/10 hover:bg-amber-500 text-amber-400 hover:text-white border border-amber-500/20 font-bold py-1.5 rounded-xl text-[11px] transition-all flex items-center justify-center gap-1 cursor-pointer" title="WMS 使用者管理員 (users 表 role=admin) 可幫此人重設 Auth 密碼">
+                            <i class="fa-solid fa-key"></i> 重設密碼
                         </button>
                         <button onclick="deleteUser(${user.id}, '${user.display_name}')" class="flex-1 bg-red-500/10 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/20 font-bold py-1.5 rounded-xl text-[11px] transition-all flex items-center justify-center gap-1 cursor-pointer">
                             <i class="fa-solid fa-user-minus"></i> 移除帳號
@@ -530,6 +569,106 @@
             }
         }
 
+        // 🔑 管理員重設他人密碼（WMS 使用者管理員專用）
+        // 「管理員」是指 users 表 role=admin 的 WMS 使用者管理員（共 3 人），
+        // 不是 Supabase Dashboard 專案擁有者。伺服器端 Edge Function 會再
+        // 查一次 public.users，確認呼叫者確實是 role=admin 且在職，否則回 403。
+        // 本頁絕不接觸 service_role key：新密碼只經 HTTPS 送到 Edge Function，
+        // 由 Edge Function 在伺服器端用環境變數的 service_role key 呼叫
+        // Auth Admin API（auth.admin.updateUserById）雜湊後存入 Auth。
+        function openResetPasswordModal(userId) {
+            if (!requireAdmin("重設他人密碼")) return;
+            const target = (allUsersCache || []).find(u => Number(u.id) === Number(userId));
+            if (!target) {
+                alert("🚨 找不到該使用者，請重新整理頁面再試。");
+                return;
+            }
+            if (!target.auth_user_id) {
+                alert("🚨 該使用者尚未連結 Auth 帳號，無法從網頁重設密碼。\n請先到 Supabase Dashboard → Authentication → Add user 建立 Auth 帳號（Email：工號 + @wms.local），再把 User UID 貼到人員檔案的 Auth 使用者 UUID 欄位。");
+                return;
+            }
+            if (String(target.active || "在職").trim() === "離職") {
+                alert("🚨 該使用者已離職，不可重設密碼。");
+                return;
+            }
+            document.getElementById("reset-target-id").value = target.id;
+            document.getElementById("reset-target-name").innerText = target.display_name || target.username;
+            document.getElementById("reset-target-username").innerText = target.username;
+            document.getElementById("input-reset-password").value = "";
+            document.getElementById("input-reset-password-confirm").value = "";
+            document.getElementById("reset-password-modal").classList.remove("hidden");
+            document.getElementById("input-reset-password").focus();
+        }
+
+        function closeResetPasswordModal() {
+            document.getElementById("reset-password-modal").classList.add("hidden");
+            document.getElementById("input-reset-password").value = "";
+            document.getElementById("input-reset-password-confirm").value = "";
+        }
+
+        async function submitResetPassword() {
+            if (!requireAdmin("重設他人密碼")) return;
+            const targetId = document.getElementById("reset-target-id").value;
+            const newPassword = document.getElementById("input-reset-password").value;
+            const confirmPassword = document.getElementById("input-reset-password-confirm").value;
+            const btnSubmit = document.getElementById("btn-reset-submit");
+
+            if (!targetId) {
+                alert("🚨 找不到重設對象，請關閉視窗再試一次。");
+                return;
+            }
+            if (!newPassword || newPassword.length < 6) {
+                alert("🚨 新暫時密碼至少需要 6 碼（建議 8 碼以上）。");
+                return;
+            }
+            if (newPassword.trim().length < 6) {
+                alert("🚨 新暫時密碼至少需要 6 碼（建議 8 碼以上）。");
+                return;
+            }
+            if (newPassword !== confirmPassword) {
+                alert("🚨 兩次輸入的新密碼不一致，請重新輸入。");
+                return;
+            }
+
+            const target = (allUsersCache || []).find(u => Number(u.id) === Number(targetId));
+            const targetName = target ? (target.display_name || target.username) : targetId;
+            if (!confirm(`確定要重設 [ ${targetName} ] 的密碼嗎？\n重設後他原本的密碼立即失效，請立即把新暫時密碼告訴他，並請他首次登入後換成自己的密碼。`)) return;
+
+            btnSubmit.disabled = true;
+            btnSubmit.innerHTML = `<i class="fa-solid fa-spinner animate-spin mr-1"></i> 重設中...`;
+
+            try {
+                // 確認仍有有效 session；supabase.functions.invoke 會自動帶
+                // Authorization: Bearer <session access token>，Edge Function
+                // 會用它驗證呼叫者身分與 WMS 管理員角色。
+                const session = await getSession();
+                if (!session) {
+                    alert("🚨 登入已逾期，請重新登入後再試。");
+                    window.location.href = "index.html";
+                    return;
+                }
+                // Edge Function 必須先部署（見 README「管理員重設密碼」一節），
+                // 未部署時這裡會回 404 / Failed to fetch，請先部署再上傳前端。
+                const { data, error } = await supabase.functions.invoke(
+                    "admin-reset-password",
+                    { body: { target_user_id: Number(targetId), new_password: newPassword } }
+                );
+                if (error) {
+                    throw new Error(error.message || "Edge Function 呼叫失敗");
+                }
+                if (!data || data.ok !== true) {
+                    throw new Error((data && data.error) || "重設失敗，請稍後再試");
+                }
+                alert(`🎉 已重設 [ ${targetName} ] 的密碼！\n請立即把新暫時密碼告訴他，並請他首次登入後到「變更密碼」頁換成自己的密碼。`);
+                closeResetPasswordModal();
+            } catch (err) {
+                alert(`⚠️ 重設失敗！\n錯誤訊息: ${err.message}\n若顯示 404 或連線失敗，代表 Edge Function 尚未部署，請先依 README 部署 supabase/functions/admin-reset-password 再重試。`);
+            } finally {
+                btnSubmit.disabled = false;
+                btnSubmit.innerHTML = "確認重設";
+            }
+        }
+
         // 📅 時間字串優化轉換
         // P2-3: 日期顯示用共用 formatLocalDate（本地 YYYY-MM-DD），再換成斜線。
         function formatDate(isoString) {
@@ -546,6 +685,9 @@
         window.submitUserForm = submitUserForm;
         window.deleteUser = deleteUser;
         window.filterUsers = filterUsers;
+        window.openResetPasswordModal = openResetPasswordModal;
+        window.closeResetPasswordModal = closeResetPasswordModal;
+        window.submitResetPassword = submitResetPassword;
     </script>
 </body>
 </html>
