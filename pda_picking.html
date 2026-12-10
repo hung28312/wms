@@ -4,9 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>WMS行動撿貨系統_C)</title>
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://unpkg.com/html5-qrcode"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.12"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
+    <!-- P1-17: html5-qrcode 鎖定 2.3.8（最新版，2023-04 後無新版）；原 unpkg 未鎖版。
+     未加 integrity：未取得可驗證的 SRI 雜湊，勿自行猜雜湊，否則載入會被擋。 -->
+    <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" crossorigin="anonymous"></script>
     <style>
         @keyframes pulse-red {
             0%, 100% { border-color: #ef4444; background-color: #fef2f2; }
@@ -208,7 +210,7 @@
     </main>
 
     <script type="module">
-        import { wmsFetch, requireAuth, signOut } from "./auth-guard.js";
+        import { wmsFetch, wmsApi, wmsApiJson, requireAuth, signOut, formatLocalDate, addDaysLocal } from "./auth-guard.js";
         let currentPickerTableId = null;
         const currentUser = JSON.parse(sessionStorage.getItem("currentUser") || "{}"); // P0-12: 與登入同一儲存位置（sessionStorage），不再讀 localStorage
 
@@ -236,13 +238,7 @@
                 // 📅 初始化日期控制項（如果沒選，預設為今日 YYYY-MM-DD）
         function initFilterDate() {
             const dateInput = document.getElementById("filter-date");
-            if (dateInput && !dateInput.value) {
-                const today = new Date();
-                const yyyy = today.getFullYear();
-                const mm = String(today.getMonth() + 1).padStart(2, '0');
-                const dd = String(today.getDate()).padStart(2, '0');
-                dateInput.value = `${yyyy}-${mm}-${dd}`;
-            }
+            if (dateInput && !dateInput.value) dateInput.value = formatLocalDate(new Date());
         }
 
         // 🔄 載入訂單波次清單 (僅修改時間軸計算，其餘卡片生成與內部邏輯完全不變)
@@ -275,9 +271,8 @@
             endDate.setDate(endDate.getDate() + targetDays); 
 
             // 轉回 Supabase 相容的 YYYY-MM-DD 格式文字列
-            const formatDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-            const startDateISO = formatDate(startDate);
-            const endDateISO = formatDate(endDate);
+            const startDateISO = formatLocalDate(startDate);
+            const endDateISO = formatLocalDate(endDate);
 
             try {
                 // 🎯 3. 修改 API URL 條件：將新計算出來的「前1天」與「後N天」代入查詢
@@ -477,33 +472,34 @@
             if (!currentPickerTableId) { alert("🚨 未取得已驗證的撿貨人身分，請重新登入！"); window.location.href = "index.html"; return; }
             const numericPickerId = parseInt(currentPickerTableId); // P0-21: 僅用已驗證 session 的 ID，不再預設為 1
 
-            // 同步更新本地端記憶體快取
-            pInfo.status = "撿貨中";
-            pInfo.picker_id = numericPickerId; // Auth 遷移：以已驗證 profile 的數字 id 為準
-            pInfo.start_time = nowISO;
-
-            try {
-                console.log(`正在更新主表格 pallet_orders ID: ${palletId}, 寫入的數字 ID: ${numericPickerId}`);
-                const syncResponse = await wmsFetch(`/pallet_orders?id=eq.${palletId}`, {
+            // P1-5 條件式搶棧板：只有 status 仍為「待撿貨」時才寫入，並要求
+            // Prefer: return=representation + 恰好更新 1 筆；回傳 0 筆表示別人
+            // 剛搶走，拒絕進入、重新整理清單。本地狀態一律等寫入成功後才改。
+            // 例外：若這張已是「我」在撿（status=撿貨中且 picker_id 是我），
+            // 是續撿不是搶，跳過條件式寫入，直接進入。
+            const isResumingMine = checkStatus === "撿貨中" && dbPickerId === myTableIdStr;
+            if (!isResumingMine) try {
+                const claimRes = await wmsFetch(`/pallet_orders?id=eq.${palletId}&status=eq.${encodeURIComponent("待撿貨")}`, {
                     method: "PATCH",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        status: "撿貨中",
-                        picker_id: numericPickerId, // 💡 丟入整數 ID，對齊 Supabase 外鍵
-                        start_time: nowISO
-                    })
+                    headers: { "Content-Type": "application/json", "Prefer": "return=representation" },
+                    body: JSON.stringify({ status: "撿貨中", picker_id: numericPickerId, start_time: nowISO })
                 });
-
-                if (!syncResponse.ok) {
-                    console.error("雲端主表格 pallet_orders 寫入失敗，原因：", await syncResponse.text());
-                } else {
-                    console.log("✅ 雲端主表格 pallet_orders 的 status、picker_id、start_time 已成功同步寫入！");
+                if (!claimRes.ok) throw new Error(`搶棧板寫入失敗（HTTP ${claimRes.status}），請重試`);
+                const claimed = await claimRes.json();
+                if (!Array.isArray(claimed) || claimed.length !== 1) {
+                    alert("🚫 這張棧板剛被別人搶走或已不在待撿貨狀態，請重新整理清單再選。");
+                    loadOrders();
+                    return;
                 }
             } catch (syncErr) {
-                console.error("主表格網路連線寫入異常:", syncErr);
+                alert(`❌ 搶棧板失敗：${syncErr.message}`);
+                loadOrders();
+                return;
             }
+            // 寫入成功後才更新本地快取
+            pInfo.status = "撿貨中";
+            pInfo.picker_id = numericPickerId;
+            pInfo.start_time = nowISO;
             // 以下完整保留原本的畫面渲染與明細載入邏輯，不作任何更動
             document.getElementById("lbl-pallet-no").innerText = pInfo.pallet_no || "-";
             document.getElementById("lbl-vendor").innerText = pInfo.ship_vendor || "未指定";
@@ -714,15 +710,11 @@
             const pInfo = activePalletObject;
             if (pInfo && pInfo.status !== "撿貨中") {
                 const nowISO = new Date().toISOString();
-                const startRes = await wmsFetch(`/pallet_orders?id=eq.${currentPalletId}`, {
+                await wmsApi(`/pallet_orders?id=eq.${currentPalletId}`, {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ start_time: nowISO, picker_id: currentPickerTableId, status: "撿貨中" })
                 });
-                if (!startRes.ok) {
-                    showScanFeedback(`❌ 開始撿貨寫入失敗（HTTP ${startRes.status}），請重試，畫面未更動`, "error");
-                    return;
-                }
                 pInfo.status = "撿貨中";
                 pInfo.start_time = nowISO;
                 pInfo.picker_id = currentPickerTableId;
@@ -731,15 +723,11 @@
             const prevStatus = item.status;
             const newQty = prevQty + 1;
             const nextItemStatus = newQty === targetPcs ? "已完成" : "撿貨中";
-            const itemRes = await wmsFetch(`/pallet_items?id=eq.${item.id}`, {
+            await wmsApi(`/pallet_items?id=eq.${item.id}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ qty_picked_pcs: newQty, status: nextItemStatus })
             });
-            if (!itemRes.ok) {
-                showScanFeedback(`❌ 點收寫入失敗（HTTP ${itemRes.status}），數量未更動，請重試`, "error");
-                return;
-            }
             item.qty_picked_pcs = newQty;
             item.status = nextItemStatus;
             const card = document.getElementById(`picker-row-${index}`);
@@ -780,23 +768,19 @@
             if (!isAllDone || !currentPalletId) return;
             const nowISO = new Date().toISOString();
             try {
-                const closeRes = await wmsFetch(`/pallet_orders?id=eq.${currentPalletId}`, {
+                await wmsApi(`/pallet_orders?id=eq.${currentPalletId}`, {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ end_time: nowISO, status: "已完成" })
                 });
-                if (!closeRes.ok) throw new Error(`棧板結案寫入失敗（HTTP ${closeRes.status}）`);
                 if (activePalletObject && activePalletObject.order_id) {
-                    const checkPalletsRes = await wmsFetch(`/pallet_orders?order_id=eq.${activePalletObject.order_id}`);
-                    if (!checkPalletsRes.ok) throw new Error(`查詢訂單棧板失敗（HTTP ${checkPalletsRes.status}）`);
-                    const allPalletsOfThisOrder = await checkPalletsRes.json();
+                    const { data: allPalletsOfThisOrder } = await wmsApiJson(`/pallet_orders?order_id=eq.${activePalletObject.order_id}`, { silent: true });
                     const totalCompletedCount = allPalletsOfThisOrder.filter(p => p.status === "已完成").length;
-                    const orderRes = await wmsFetch(`/orders?id=eq.${activePalletObject.order_id}`, {
+                    await wmsApi(`/orders?id=eq.${activePalletObject.order_id}`, {
                         method: "PATCH",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ pallets_picked: totalCompletedCount })
                     });
-                    if (!orderRes.ok) throw new Error(`更新訂單進度失敗（HTTP ${orderRes.status}）`);
                 }
                 setTimeout(() => {
                     alert("🎉 太棒了！本棧板所有品項已全數點收完畢，單據已自動結案！");

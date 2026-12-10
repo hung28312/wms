@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WMS 訂單管理控制台</title>
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.12"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
     <script src="supabase-config.js"></script>
     <script type="module" src="auth-guard.js"></script>
 </head>
@@ -106,7 +106,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, requireAuth, requireRole } from "./auth-guard.js";
+        import { wmsFetch, wmsApi, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatTaipeiTime } from "./auth-guard.js";
 
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
@@ -123,11 +123,12 @@
             initDates(true);
         });
 
+        // P1-18: 用本地 YYYY-MM-DD（共用 formatLocalDate），不要用 toISOString()
+        // （那是 UTC，早上 8 點前會差一天）。
         function initDates(forceRefetch) {
-            const today = new Date(); const start = new Date(); const end = new Date();
-            start.setDate(today.getDate() - 5); end.setDate(today.getDate() + 5);
-            document.getElementById("date-start").value = start.toISOString().split('T')[0];
-            document.getElementById("date-end").value = end.toISOString().split('T')[0];
+            const today = new Date();
+            document.getElementById("date-start").value = formatLocalDate(addDaysLocal(today, -5));
+            document.getElementById("date-end").value = formatLocalDate(addDaysLocal(today, 5));
             if(forceRefetch) fetchOrdersByGroup();
         }
 
@@ -327,7 +328,7 @@
         async function fetchPalletItemsSub(palletId) {
             const container = document.getElementById(`item-list-sub-${palletId}`);
             try {
-                const res = await wmsFetch(`/pallet_items?order_pallet_id=eq.${palletId}&order=id.asc`);
+                const res = await wmsApi(`/pallet_items?order_pallet_id=eq.${palletId}&order=id.asc`, { silent: true });
                 const items = await res.json();
                 if(items.length === 0) { container.innerHTML = `<div class="text-slate-600 italic p-1">無品項資料</div>`; return; }
                 container.innerHTML = "";
@@ -406,16 +407,20 @@
                 });
                 if(!orderRes.ok) throw new Error("主檔更新失敗");
 
-                const itemsRes = await wmsFetch(`/pallet_items?order_pallet_id=eq.${palletId}`);
+                const itemsRes = await wmsApi(`/pallet_items?order_pallet_id=eq.${palletId}`, { silent: true });
                 const currentItems = await itemsRes.json();
 
+                // P1-6: 退回時每筆品項 PATCH 都檢查，失敗即停手並回報，不要假裝成功。
+                const failedItems = [];
                 for(let item of currentItems) {
-                    await wmsFetch(`/pallet_items?id=eq.${item.id}`, {
+                    const r = await wmsFetch(`/pallet_items?id=eq.${item.id}`, {
                         method: "PATCH",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ status: "待撿貨", qty_picked_pcs: 0, exp_date: item.ori_date })
                     });
+                    if (!r.ok) failedItems.push(`品項 ${item.id}（HTTP ${r.status}）`);
                 }
+                if (failedItems.length) throw new Error(`退回品項失敗：${failedItems.join("、")}`);
 
                 if(orderId) {
                     try {
@@ -427,11 +432,12 @@
                                 const currentPicked = parseInt(orderRecord[0].pallets_picked) || 0;
                                 const updatedPicked = Math.max(0, currentPicked - 1);
                                 
-                                await wmsFetch(`/orders?id=eq.${orderId}`, {
+                                const updRes = await wmsFetch(`/orders?id=eq.${orderId}`, {
                                     method: "PATCH",
                                     headers: { "Content-Type": "application/json" },
                                     body: JSON.stringify({ pallets_picked: updatedPicked })
                                 });
+                                if (!updRes.ok) console.error(`退回後更新訂單進度失敗（HTTP ${updRes.status}），請聯絡管理員核對 pallets_picked`);
                             }
                         }
                     } catch(orderErr) {
@@ -444,13 +450,9 @@
             } catch (err) { alert(`退回失敗：${err.message}`); }
         }
 
-        // ⏱️ 格式化時間區塊
+        // ⏱️ 格式化時間區塊（P1-18：一律顯示 Asia/Taipei 時間，不用裝置本地時間）
         function formatTime(isoString) {
-            if(!isoString) return `00:00:00`;
-            try { 
-                const d = new Date(isoString);
-                return d.toTimeString().split(' ')[0]; 
-            } catch(e) { return `00:00:00`; }
+            return formatTaipeiTime(isoString);
         }
 
         // 🧮 自動計算總工時函數

@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WMS 產品主檔變更履歷查詢</title>
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.12"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
     <style>
         input[type="date"]::-webkit-calendar-picker-indicator {
             filter: invert(0.8);
@@ -132,6 +132,15 @@
                     </tbody>
                 </table>
             </div>
+            <!-- P1-13 分頁：每頁 20 筆，顯示總筆數，不再靜默截斷 -->
+            <div class="p-3 border-t border-slate-700/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span id="page-info" class="text-slate-400 font-mono">共 0 筆記錄</span>
+                <div class="flex items-center gap-2">
+                    <button id="btn-page-prev" onclick="changeAuditPage(-1)" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg font-bold disabled:opacity-40 cursor-pointer">← 上一頁</button>
+                    <span id="page-label" class="text-slate-400 font-mono">第 1 頁</span>
+                    <button id="btn-page-next" onclick="changeAuditPage(1)" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg font-bold disabled:opacity-40 cursor-pointer">下一頁 →</button>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -152,9 +161,13 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, requireAuth, requireRole } from "./auth-guard.js";
+        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate, addDaysLocal, formatTaipeiDateTime } from "./auth-guard.js";
 
         let currentLogs = [];
+        // P1-13: 每頁 20 筆，伺服器端分頁（limit + offset + count=exact）。
+        const AUDIT_PAGE_SIZE = 20;
+        let auditPage = 0;
+        let auditTotal = 0;
 
         document.addEventListener("DOMContentLoaded", async () => {
             await requireAuth();
@@ -165,13 +178,11 @@
             fetchAuditLogs();
         });
 
+        // P1-18: 用本地 YYYY-MM-DD（共用 formatLocalDate），不要用 toISOString()（UTC 會差一天）。
         function setDefaultDateRange() {
             const today = new Date();
-            const pastWeek = new Date();
-            pastWeek.setDate(today.getDate() - 7);
-
-            document.getElementById("end-date").value = today.toISOString().split('T')[0];
-            document.getElementById("start-date").value = pastWeek.toISOString().split('T')[0];
+            document.getElementById("end-date").value = formatLocalDate(today);
+            document.getElementById("start-date").value = formatLocalDate(addDaysLocal(today, -7));
         }
 
         // 🌟 事件監聽綁定
@@ -185,12 +196,20 @@
             });
 
             // 2. 下拉選單與日期選單：切換時自動觸發搜尋
-            document.getElementById("filter-action").addEventListener("change", fetchAuditLogs);
-            document.getElementById("start-date").addEventListener("change", fetchAuditLogs);
-            document.getElementById("end-date").addEventListener("change", fetchAuditLogs);
+            document.getElementById("filter-action").addEventListener("change", () => fetchAuditLogs(0));
+            document.getElementById("start-date").addEventListener("change", () => fetchAuditLogs(0));
+            document.getElementById("end-date").addEventListener("change", () => fetchAuditLogs(0));
         }
 
-        async function fetchAuditLogs() {
+        function changeAuditPage(delta) {
+            const next = auditPage + delta;
+            if (next < 0) return;
+            if (auditTotal > 0 && next * AUDIT_PAGE_SIZE >= auditTotal) return;
+            fetchAuditLogs(next);
+        }
+
+        async function fetchAuditLogs(page = 0) {
+            auditPage = Math.max(0, page);
             const btnSearch = document.getElementById("btn-search");
             const tbody = document.getElementById("logs-table-body");
             const keyword = document.getElementById("search-keyword").value.trim();
@@ -201,8 +220,15 @@
             btnSearch.disabled = true;
             btnSearch.innerHTML = `<i class="fa-solid fa-spinner animate-spin"></i> 搜尋中`;
 
+            // P1-13: 開始/結束日打反時明確提示，不要顯示空清單讓人以為沒資料。
+            if (startDate && endDate && startDate > endDate) {
+                alert("開始日期不能晚於結束日期，請重新選擇。");
+                btnSearch.disabled = false;
+                btnSearch.innerHTML = `<i class="fa-solid fa-magnifying-glass"></i> 搜尋`;
+                return;
+            }
             try {
-                let queryUrl = `/audit_logs?table_name=eq.products&order=id.desc&limit=100`;
+                let queryUrl = `/audit_logs?table_name=eq.products&order=id.desc&limit=${AUDIT_PAGE_SIZE}&offset=${auditPage * AUDIT_PAGE_SIZE}`;
 
                 if (action !== "ALL") {
                     queryUrl += `&action=eq.${action}`;
@@ -223,12 +249,25 @@
                     queryUrl += `&changed_at=lte.${endIso}`;
                 }
 
-                const res = await wmsFetch(queryUrl);
-
-                if (!res.ok) throw new Error("讀取 Supabase 履歷資料失敗");
-                currentLogs = await res.json();
-
-                document.getElementById("record-count").innerText = `共 ${currentLogs.length} 筆記錄`;
+                // Prefer: count=exact 讓 PostgREST 回傳 Content-Range 總筆數。
+                const { data, total } = await wmsApiJson(queryUrl, {
+                    silent: true,
+                    headers: { "Prefer": "count=exact" }
+                });
+                currentLogs = data;
+                auditTotal = total;
+                const from = auditTotal === 0 ? 0 : auditPage * AUDIT_PAGE_SIZE + 1;
+                const to = Math.min(auditTotal, (auditPage + 1) * AUDIT_PAGE_SIZE);
+                const rangeText = `顯示第 ${from}-${to} 筆，共 ${auditTotal} 筆記錄`;
+                document.getElementById("record-count").innerText = rangeText;
+                const pageInfo = document.getElementById("page-info");
+                if (pageInfo) pageInfo.innerText = rangeText;
+                const pageLabel = document.getElementById("page-label");
+                if (pageLabel) pageLabel.innerText = `第 ${auditPage + 1} 頁`;
+                const btnPrev = document.getElementById("btn-page-prev");
+                if (btnPrev) btnPrev.disabled = auditPage === 0;
+                const btnNext = document.getElementById("btn-page-next");
+                if (btnNext) btnNext.disabled = (auditPage + 1) * AUDIT_PAGE_SIZE >= auditTotal;
 
                 if (currentLogs.length === 0) {
                     tbody.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-slate-500 italic">❌ 找不到符合條件的變更履歷</td></tr>`;
@@ -242,18 +281,7 @@
                     
                     const rawTime = log.changed_at || log.created_at || (log.new_data && (log.new_data.updated_at || log.new_data.created_at));
                     
-                    const timeFormatted = rawTime 
-                        ? new Date(rawTime).toLocaleString('zh-TW', { 
-                            timeZone: 'Asia/Taipei', 
-                            hour12: false,
-                            year: 'numeric',
-                            month: '2-digit',
-                            day: '2-digit',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            second: '2-digit'
-                          }) 
-                        : "-";
+                    const timeFormatted = rawTime ? formatTaipeiDateTime(rawTime) : "-";
 
                     const itemName = log.row_item || "-";
 
@@ -334,6 +362,7 @@
         }
     // ---- Auth 遷移：將 inline onclick 需要的函式掛到全域 ----
 window.fetchAuditLogs = fetchAuditLogs;
+window.changeAuditPage = changeAuditPage;
 window.resetFilters = resetFilters;
 window.closeModal = closeModal;
 window.showDetails = showDetails;

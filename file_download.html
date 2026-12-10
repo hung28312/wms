@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WMS 核心營運文件下載專區</title>
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.12"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="supabase-config.js"></script>
     <script type="module" src="auth-guard.js"></script>
@@ -113,7 +113,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, requireAuth } from "./auth-guard.js";
+        import { wmsFetch, requireAuth, formatLocalDate} from "./auth-guard.js";
         // 🌟 請在此處設定您的 GitHub 帳號與專案儲存庫名稱 🌟
         const GITHUB_OWNER = "sunright28"; 
         const GITHUB_REPO = "wms";   
@@ -129,44 +129,76 @@
             ? document.getElementById("user-display").innerText = `${currentOperator} (系統管理員)` 
             : document.getElementById("user-display").innerText = CURRENT_USER_NAME;
 
-            // 🎯 【核心自動化】連線 GitHub API 動態索取檔案清單，自動比對出最新日期
+                        // P1-16: GitHub API 未驗證呼叫每小時限 60 次，且無 token。
+            // 策略：先讀 localStorage 快取（1 小時內有效）→ 再打 API（最多重試 2 次，429/403 時依 Retry-After 等候）→ 失敗時用備援檔名。區分限流與找不到檔案。不在前端放任何 GitHub token。
+            const CACHE_KEY = "wms_latest_xlsm_v1";
+            const FALLBACK = { local: "日正棧板堆壘系統-20260901-local.xlsm", cloud: "日正棧板堆壘系統-20260901-CLOUD.xlsm" };
+            const setLinks = (localName, cloudName) => {
+            if (localName) {
+            document.getElementById("link-local").href = `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/main/files/${encodeURIComponent(localName)}`;
+            document.getElementById("text-local").innerText = `files/${localName}`;
+            document.getElementById("text-local").className = "text-[11px] text-emerald-400 font-mono mt-0.5 truncate";
+            }
+            if (cloudName) {
+            document.getElementById("link-cloud").href = `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/main/files/${encodeURIComponent(cloudName)}`;
+            document.getElementById("text-cloud").innerText = `files/${cloudName}`;
+            document.getElementById("text-cloud").className = "text-[11px] text-emerald-400 font-mono mt-0.5 truncate";
+            }
+            };
+            const applyFileList = (fileList) => {
+            const xlsmFiles = fileList.filter(item => item.name.endsWith('.xlsm'));
+            const localFiles = xlsmFiles.filter(item => item.name.toLowerCase().includes('local'));
+            localFiles.sort((a, b) => b.name.localeCompare(a.name));
+            const cloudFiles = xlsmFiles.filter(item => item.name.toLowerCase().includes('cloud'));
+            cloudFiles.sort((a, b) => b.name.localeCompare(a.name));
+            const latestLocal = localFiles[0]?.name || null;
+            const latestCloud = cloudFiles[0]?.name || null;
+            if (latestLocal || latestCloud) {
+            try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), local: latestLocal, cloud: latestCloud })); } catch {}
+            setLinks(latestLocal, latestCloud);
+            return true;
+            }
+            return false;
+            };
+            const useFallback = (reason) => {
+            setLinks(FALLBACK.local, FALLBACK.cloud);
+            console.warn("GitHub 檔案清單改用備援檔名：", reason);
+            };
             try {
-                const response = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/files`);
-                if (!response.ok) throw new Error("GitHub API 回應異常");
-                
-                const fileList = await response.json();
-                const xlsmFiles = fileList.filter(item => item.name.endsWith('.xlsm'));
-
-                // 1. 自動撈取最新的 LOCAL 檔案 (依名稱降冪排序，日期越新如0705會排在0701前面)
-                const localFiles = xlsmFiles.filter(item => item.name.toLowerCase().includes('local'));
-                localFiles.sort((a, b) => b.name.localeCompare(a.name));
-                
-                if (localFiles.length > 0) {
-                    const latestLocal = localFiles[0];
-                    document.getElementById("link-local").href = latestLocal.download_url;
-                    document.getElementById("text-local").innerText = `files/${latestLocal.name}`;
-                    document.getElementById("text-local").className = "text-[11px] text-emerald-400 font-mono mt-0.5 truncate";
-                } else {
-                    document.getElementById("text-local").innerText = "❌ 找不到任何 Local 檔案";
-                }
-
-                // 2. 自動撈取最新的 CLOUD 檔案
-                const cloudFiles = xlsmFiles.filter(item => item.name.toLowerCase().includes('cloud'));
-                cloudFiles.sort((a, b) => b.name.localeCompare(a.name));
-                
-                if (cloudFiles.length > 0) {
-                    const latestCloud = cloudFiles[0];
-                    document.getElementById("link-cloud").href = latestCloud.download_url;
-                    document.getElementById("text-cloud").innerText = `files/${latestCloud.name}`;
-                    document.getElementById("text-cloud").className = "text-[11px] text-emerald-400 font-mono mt-0.5 truncate";
-                } else {
-                    document.getElementById("text-cloud").innerText = "❌ 找不到任何 Cloud 檔案";
-                }
-
+            const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+            if (cached && Date.now() - cached.at < 3600_000 && (cached.local || cached.cloud)) {
+            setLinks(cached.local, cached.cloud);
+            } else {
+            let fileList = null; let lastErr = null; let rateLimited = false;
+            for (let attempt = 0; attempt < 3; attempt++) {
+            const response = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/files`);
+            if (response.ok) { fileList = await response.json(); break; }
+            lastErr = new Error(`GitHub API HTTP ${response.status}`);
+            if (response.status === 403 || response.status === 429) {
+            rateLimited = true;
+            const wait = parseInt(response.headers.get("retry-after") || "60", 10) * 1000;
+            if (attempt < 2) await new Promise(r => setTimeout(r, Math.min(wait, 60000)));
+            } else if (response.status === 404) {
+            throw new Error("GitHub 上找不到 files 目錄（404）");
+            } else if (attempt < 2) {
+            await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+            }
+            }
+            if (!fileList) {
+            if (rateLimited) {
+            document.getElementById("text-local").innerText = "⚠️ GitHub 流量已用完（每小時 60 次），已改用備援檔名，請稍後再試";
+            document.getElementById("text-cloud").innerText = "⚠️ GitHub 流量已用完（每小時 60 次），已改用備援檔名，請稍後再試";
+            }
+            useFallback(lastErr?.message || "GitHub API 無回應");
+            } else if (!applyFileList(fileList)) {
+            useFallback("清單中沒有 xlsm 檔案");
+            }
+            }
             } catch (err) {
-                console.error("自動抓取最新檔案失敗:", err);
-                document.getElementById("text-local").innerText = "⚠️ 無法取得最新版，請聯絡管理員";
-                document.getElementById("text-cloud").innerText = "⚠️ 無法取得最新版，請聯絡管理員";
+            console.error("自動抓取最新檔案失敗:", err);
+            document.getElementById("text-local").innerText = "⚠️ 無法取得最新版（" + err.message + "），已改用備援檔名";
+            document.getElementById("text-cloud").innerText = "⚠️ 無法取得最新版（" + err.message + "），已改用備援檔名";
+            useFallback(err.message);
             }
         });
 
@@ -211,14 +243,10 @@
                 XLSX.utils.book_append_sheet(workbook, worksheet, "Products_List");
 
                 const today = new Date();
-                const yyyy = today.getFullYear();
-                const mm = String(today.getMonth() + 1).padStart(2, '0');
-                const dd = String(today.getDate()).padStart(2, '0');
                 const hh = String(today.getHours()).padStart(2, '0');
                 const min = String(today.getMinutes()).padStart(2, '0');
                 const ss = String(today.getSeconds()).padStart(2, '0');
-
-                const finalFileName = `產品主檔案_${yyyy}${mm}${dd}_${hh}${min}${ss}.xlsx`;
+                const finalFileName = `產品主檔案_${formatLocalDate(today).replaceAll("-", "")}_${hh}${min}${ss}.xlsx`;
                 XLSX.writeFile(workbook, finalFileName);
 
                 statusText.innerText = `🎉 成功匯出 ${finalFileName}！`;

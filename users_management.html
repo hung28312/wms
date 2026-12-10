@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>WMS 人員權限管理控制台</title>
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.12"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
     <style>
         /* 行動端手勢與點擊優化 */
         body { -webkit-tap-highlight-color: transparent; }
@@ -92,6 +92,14 @@
                 <span class="text-xs bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2.5 py-1 rounded-md font-medium">連線安全防護已啟動</span>
             </div>
 
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs mb-3">
+                <span id="users-page-info" class="text-slate-400 font-mono">共 0 位人員</span>
+                <div class="flex items-center gap-2">
+                    <button id="btn-users-prev" onclick="changeUsersPage(-1)" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg font-bold disabled:opacity-40 cursor-pointer">← 上一頁</button>
+                    <span id="users-page-label" class="text-slate-400 font-mono">第 1 頁</span>
+                    <button id="btn-users-next" onclick="changeUsersPage(1)" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg font-bold disabled:opacity-40 cursor-pointer">下一頁 →</button>
+                </div>
+            </div>
             <div id="users-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div class="col-span-full border border-dashed border-slate-700 rounded-xl p-12 text-center text-sm text-slate-500">
                     <i class="fa-solid fa-spinner animate-spin mb-2 text-xl block text-indigo-500"></i>
@@ -171,12 +179,16 @@
     </div>
 
         <script type="module">
-        import { wmsFetch, requireAuth, requireRole } from "./auth-guard.js";
+        import { wmsFetch, wmsApiJson, requireAuth, requireRole, formatLocalDate } from "./auth-guard.js";
 
         const currentOperator = CURRENT_USER_NAME;
         const currentRole = CURRENT_USER_ROLE;
 
         let allUsersCache = [];
+        // P1-13: 每頁 20 筆，伺服器端分頁（limit + offset + count=exact）。
+        const USERS_PAGE_SIZE = 20;
+        let usersPage = 0;
+        let usersTotal = 0;
 
         // 客戶端管理員門檻，僅為過渡措施。
         // 注意：這只能擋住正常點按，無法擋住直接呼叫 API 的人；
@@ -209,16 +221,36 @@
 
         // 📥 自 Supabase 獲取所有使用者名單（以登入者 session token 呼叫；
         // 只取 id、username、display_name、role、active、auth_user_id、created_at，絕不取 password）
-        async function fetchAllUsers() {
+        function changeUsersPage(delta) {
+            const next = usersPage + delta;
+            if (next < 0) return;
+            if (usersTotal > 0 && next * USERS_PAGE_SIZE >= usersTotal) return;
+            fetchAllUsers(next);
+        }
+
+        async function fetchAllUsers(page = 0) {
+            usersPage = Math.max(0, page);
             const grid = document.getElementById("users-grid");
             const loader = document.getElementById("loader-status");
             loader.classList.remove("hidden");
 
             try {
-                const res = await wmsFetch("/users?select=id,username,display_name,role,active,auth_user_id,created_at&order=username.asc");
-                if(!res.ok) throw new Error("遠端安全網路連線中斷");
-
-                allUsersCache = await res.json();
+                const { data, total } = await wmsApiJson(
+                    `/users?select=id,username,display_name,role,active,auth_user_id,created_at&order=username.asc&limit=${USERS_PAGE_SIZE}&offset=${usersPage * USERS_PAGE_SIZE}`,
+                    { silent: true, headers: { "Prefer": "count=exact" } }
+                );
+                usersTotal = total;
+                allUsersCache = data;
+                const from = usersTotal === 0 ? 0 : usersPage * USERS_PAGE_SIZE + 1;
+                const to = Math.min(usersTotal, (usersPage + 1) * USERS_PAGE_SIZE);
+                const info = document.getElementById("users-page-info");
+                if (info) info.innerText = `顯示第 ${from}-${to} 位，共 ${usersTotal} 位人員`;
+                const label = document.getElementById("users-page-label");
+                if (label) label.innerText = `第 ${usersPage + 1} 頁`;
+                const bp = document.getElementById("btn-users-prev");
+                if (bp) bp.disabled = usersPage === 0;
+                const bn = document.getElementById("btn-users-next");
+                if (bn) bn.disabled = (usersPage + 1) * USERS_PAGE_SIZE >= usersTotal;
                 renderUsersList(allUsersCache);
 
             } catch (err) {
@@ -499,17 +531,15 @@
         }
 
         // 📅 時間字串優化轉換
+        // P2-3: 日期顯示用共用 formatLocalDate（本地 YYYY-MM-DD），再換成斜線。
         function formatDate(isoString) {
             if(!isoString) return "-";
-            try {
-                const d = new Date(isoString);
-                return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}`;
-            } catch(e) {
-                return "-";
-            }
+            try { return formatLocalDate(new Date(isoString)).replaceAll("-", "/"); }
+            catch(e) { return "-"; }
         }
 
         // ---- Auth 遷移：將 inline onclick 需要的函式掛到全域 ----
+        window.changeUsersPage = changeUsersPage;
         window.openAddModal = openAddModal;
         window.openEditModal = openEditModal;
         window.closeUserModal = closeUserModal;

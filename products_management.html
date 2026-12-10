@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WMS 產品主檔維護系統</title>
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.12"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
 
     <script src="supabase-config.js"></script>
     <script type="module" src="auth-guard.js"></script>
@@ -176,7 +176,7 @@
     </div>
 
     <script type="module">
-        import { wmsFetch, requireAuth } from "./auth-guard.js";
+        import { wmsFetch, requireAuth, formatLocalDate } from "./auth-guard.js";
 
         let debounceTimer; 
         let isCreateMode = false; 
@@ -485,7 +485,7 @@ function handleCopyToNewProduct() {
             const itemNo = document.getElementById("form-item-no").value;
             const btnSave = document.getElementById("btn-save");
 
-            const todayDateString = new Date().toISOString().split('T')[0];
+            const todayDateString = formatLocalDate(new Date()); // P1-18: 本地日期，不用 toISOString()（UTC 會差一天）
 
             const updateData = {
                 item_name: document.getElementById("form-item-name").value.trim(),
